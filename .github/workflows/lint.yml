@@ -13,8 +13,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Syntax check & ShellCheck
         run: |
-          bash -n provision/*.sh providers/fly/*.sh scripts/*.sh
-          shellcheck provision/*.sh providers/fly/*.sh scripts/*.sh
+          bash -n provision/*.sh scripts/*.sh
+          shellcheck provision/*.sh scripts/*.sh
 
   opentofu:
     name: OpenTofu format & validate (GCP)
@@ -23,18 +23,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: opentofu/setup-opentofu@v1
       - name: Check formatting & validate
-        working-directory: providers/gcp
+        working-directory: terraform
         run: |
           tofu fmt -check -recursive
           tofu init -backend=false
           tofu validate
-
-  hadolint:
-    name: Dockerfile lint (Fly.io)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: hadolint/hadolint-action@v3.1.0
-        with:
-          dockerfile: providers/fly/Dockerfile
-          failure-threshold: warning

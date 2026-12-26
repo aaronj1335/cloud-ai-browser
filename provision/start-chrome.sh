@@ -26,9 +26,4 @@ if [[ -n "${CHROME_PASSWORD_STORE}" ]]; then
   CHROME_FLAGS+=("--password-store=${CHROME_PASSWORD_STORE}")
 fi
 
-# Containers without unprivileged userns may require --no-sandbox
-if [[ -f "/.dockerenv" ]] && [[ "${CHROME_ALLOW_NO_SANDBOX:-true}" == "true" ]]; then
-  CHROME_FLAGS+=("--no-sandbox")
-fi
-
 exec google-chrome-stable "${CHROME_FLAGS[@]}"

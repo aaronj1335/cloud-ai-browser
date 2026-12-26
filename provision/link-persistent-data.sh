@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Ensures persistent /data directories exist and are symlinked into SANDBOX_USER's home.
-# Keeps browser cookies, Antigravity state, and Tailscale identity cleanly isolated in /data
-# for zero-friction stop/start and restic backup/restore across cloud providers.
+# Keeps browser cookies and Antigravity state isolated on the dedicated GCP data disk
+# for zero-friction stop/start, OS rebuilds, and optional restic backups.
 set -euo pipefail
 
 SANDBOX_USER="${SANDBOX_USER:-sandbox}"

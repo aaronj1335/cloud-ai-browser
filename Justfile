@@ -1,138 +1,140 @@
-# Unified provider-agnostic interface for cloud-ai-browser
-# Usage: just up gcp | just up fly | just stop gcp | just start gcp | just open | just ssh
+# GCP + IAP interface for cloud-ai-browser
+# Usage: just up | just open | just ssh | just stop | just start | just status
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 set dotenv-load := true
 
-ts_hostname := env_var_or_default("TS_HOSTNAME", "cloud-ai-browser")
-ts_tailnet := env_var_or_default("TS_TAILNET_DOMAIN", "")
-sandbox_user := env_var_or_default("SANDBOX_USER", "sandbox")
 gcp_project := env_var_or_default("GCP_PROJECT_ID", "")
+gcp_region := env_var_or_default("GCP_REGION", "us-west1")
 gcp_zone := env_var_or_default("GCP_ZONE", "us-west1-a")
-fly_app := env_var_or_default("FLY_APP_NAME", "cloud-ai-browser")
+gcp_instance := env_var_or_default("GCP_INSTANCE_NAME", "cloud-ai-browser")
+gcp_machine_type := env_var_or_default("GCP_MACHINE_TYPE", "e2-standard-2")
+sandbox_user := env_var_or_default("SANDBOX_USER", "sandbox")
+local_novnc_port := env_var_or_default("LOCAL_NOVNC_PORT", "6080")
 
 default:
     @just --list
 
-# Provision and boot the sandbox on the chosen provider (gcp | fly)
-up provider:
+# Provision and boot the GCP sandbox VM, persistent /data disk, and IAP firewall rules
+up:
     #!/usr/bin/env bash
     set -euo pipefail
-    case "{{provider}}" in
-      gcp)
-        TF_BIN="$(command -v tofu || command -v terraform)"
-        export TF_VAR_ts_authkey="${TS_AUTHKEY:?Set TS_AUTHKEY in .env}"
-        export TF_VAR_ts_hostname="${TS_HOSTNAME:-cloud-ai-browser}"
-        export TF_VAR_ts_exit_node="${TS_EXIT_NODE:-}"
-        export TF_VAR_screen_resolution="${SCREEN_RESOLUTION:-1440x900x24}"
-        export TF_VAR_chrome_password_store="${CHROME_PASSWORD_STORE:-}"
-        "${TF_BIN}" -chdir=providers/gcp init
-        "${TF_BIN}" -chdir=providers/gcp apply
-        ;;
-      fly)
-        ./providers/fly/deploy.sh
-        ;;
-      *)
-        echo "Unsupported provider '{{provider}}'. Expected: gcp | fly" >&2
-        exit 1
-        ;;
-    esac
+    TF_BIN="$(command -v tofu || command -v terraform)"
+    export TF_VAR_gcp_project_id="${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    export TF_VAR_gcp_region="${GCP_REGION:-us-west1}"
+    export TF_VAR_gcp_zone="${GCP_ZONE:-us-west1-a}"
+    export TF_VAR_instance_name="${GCP_INSTANCE_NAME:-cloud-ai-browser}"
+    export TF_VAR_machine_type="${GCP_MACHINE_TYPE:-e2-standard-2}"
+    export TF_VAR_sandbox_user="${SANDBOX_USER:-sandbox}"
+    export TF_VAR_screen_resolution="${SCREEN_RESOLUTION:-1440x900x24}"
+    export TF_VAR_chrome_password_store="${CHROME_PASSWORD_STORE:-}"
+    "${TF_BIN}" -chdir=terraform init
+    "${TF_BIN}" -chdir=terraform apply
 
-# Stop compute while preserving persistent /data volume (gcp | fly)
-stop provider:
+# Stop compute while preserving persistent /data disk (pay pennies/day while idle)
+stop:
     #!/usr/bin/env bash
     set -euo pipefail
-    case "{{provider}}" in
-      gcp)
-        gcloud compute instances stop "{{ts_hostname}}" \
-          --zone="{{gcp_zone}}" \
-          --project="{{gcp_project}}"
-        ;;
-      fly)
-        MACHINE_ID="$(flyctl machines list --app "{{fly_app}}" --json | jq -r '.[0].id')"
-        flyctl machine stop "${MACHINE_ID}" --app "{{fly_app}}"
-        ;;
-      *)
-        echo "Unsupported provider '{{provider}}'. Expected: gcp | fly" >&2
-        exit 1
-        ;;
-    esac
+    : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    gcloud compute instances stop "{{gcp_instance}}" \
+      --zone="{{gcp_zone}}" \
+      --project="{{gcp_project}}"
 
-# Resume a stopped sandbox (gcp | fly)
-start provider:
+# Resume a stopped GCP sandbox
+start:
     #!/usr/bin/env bash
     set -euo pipefail
-    case "{{provider}}" in
-      gcp)
-        gcloud compute instances start "{{ts_hostname}}" \
-          --zone="{{gcp_zone}}" \
-          --project="{{gcp_project}}"
-        ;;
-      fly)
-        MACHINE_ID="$(flyctl machines list --app "{{fly_app}}" --json | jq -r '.[0].id')"
-        flyctl machine start "${MACHINE_ID}" --app "{{fly_app}}"
-        ;;
-      *)
-        echo "Unsupported provider '{{provider}}'. Expected: gcp | fly" >&2
-        exit 1
-        ;;
-    esac
+    : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    gcloud compute instances start "{{gcp_instance}}" \
+      --zone="{{gcp_zone}}" \
+      --project="{{gcp_project}}"
 
-# Tear down all resources for a provider (gcp | fly). Run `just backup` first!
-destroy provider:
+# Show current GCP VM status (RUNNING, TERMINATED, etc.)
+status:
     #!/usr/bin/env bash
     set -euo pipefail
-    case "{{provider}}" in
-      gcp)
-        TF_BIN="$(command -v tofu || command -v terraform)"
-        export TF_VAR_ts_authkey="${TS_AUTHKEY:-placeholder}"
-        "${TF_BIN}" -chdir=providers/gcp destroy
-        ;;
-      fly)
-        flyctl apps destroy "{{fly_app}}"
-        ;;
-      *)
-        echo "Unsupported provider '{{provider}}'. Expected: gcp | fly" >&2
-        exit 1
-        ;;
-    esac
+    : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    gcloud compute instances describe "{{gcp_instance}}" \
+      --zone="{{gcp_zone}}" \
+      --project="{{gcp_project}}" \
+      --format="table(name,zone.basename(),machineType.basename(),status)"
 
-# Connect to the sandbox over Tailscale SSH (zero public SSH ports)
+# Tear down all GCP resources (VM, persistent /data disk, firewall rules). Run `just backup` first!
+destroy:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    TF_BIN="$(command -v tofu || command -v terraform)"
+    export TF_VAR_gcp_project_id="${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    export TF_VAR_gcp_region="${GCP_REGION:-us-west1}"
+    export TF_VAR_gcp_zone="${GCP_ZONE:-us-west1-a}"
+    export TF_VAR_instance_name="${GCP_INSTANCE_NAME:-cloud-ai-browser}"
+    export TF_VAR_machine_type="${GCP_MACHINE_TYPE:-e2-standard-2}"
+    "${TF_BIN}" -chdir=terraform destroy
+
+# Connect to the sandbox over GCP IAP SSH (zero public ports, no VPN/network changes)
 ssh:
-    ssh "{{sandbox_user}}@{{ts_hostname}}"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    gcloud compute ssh "{{sandbox_user}}@{{gcp_instance}}" \
+      --zone="{{gcp_zone}}" \
+      --project="{{gcp_project}}" \
+      --tunnel-through-iap
 
-# Open the private noVNC browser desktop over Tailscale HTTPS
+# Forward the private noVNC desktop to localhost over GCP IAP and open it in your browser
 open:
     #!/usr/bin/env bash
     set -euo pipefail
-    DOMAIN="{{ts_tailnet}}"
-    if [[ -z "${DOMAIN}" ]]; then
-      DOMAIN="$(tailscale status --json | jq -r '.MagicDNSSuffix')"
-    fi
-    URL="https://{{ts_hostname}}.${DOMAIN}/vnc.html?autoconnect=1&resize=remote"
-    echo "Opening ${URL}"
-    if command -v open >/dev/null 2>&1; then
-      open "${URL}"
-    elif command -v xdg-open >/dev/null 2>&1; then
-      xdg-open "${URL}"
-    else
-      echo "Visit: ${URL}"
-    fi
+    : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    PORT="{{local_novnc_port}}"
+    URL="http://127.0.0.1:${PORT}/vnc.html?autoconnect=1&resize=remote"
 
-# Tail cloud-init bootstrap progress on VM providers (e.g. GCP)
+    # Wait in the background until the IAP tunnel + remote noVNC responds, then open browser
+    (
+      for _ in $(seq 1 60); do
+        if curl -sf --max-time 1 "http://127.0.0.1:${PORT}/vnc.html" >/dev/null 2>&1; then
+          if command -v open >/dev/null 2>&1; then
+            open "${URL}"
+          elif command -v xdg-open >/dev/null 2>&1; then
+            xdg-open "${URL}"
+          fi
+          break
+        fi
+        sleep 0.5
+      done
+    ) &
+    OPENER_PID=$!
+    trap 'kill "${OPENER_PID}" 2>/dev/null || true' EXIT INT TERM
+
+    echo "Opening GCP IAP tunnel to {{gcp_instance}} -> ${URL}"
+    echo "Keep this terminal open while using the desktop; press Ctrl+C to close."
+    gcloud compute ssh "{{sandbox_user}}@{{gcp_instance}}" \
+      --zone="{{gcp_zone}}" \
+      --project="{{gcp_project}}" \
+      --tunnel-through-iap \
+      -- -N -o ExitOnForwardFailure=yes -L "127.0.0.1:${PORT}:127.0.0.1:6080"
+
+# Tail cloud-init bootstrap progress on first boot over GCP IAP SSH
 logs-bootstrap:
-    ssh "{{sandbox_user}}@{{ts_hostname}}" "sudo tail -n 100 -f /var/log/cloud-init-output.log"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    gcloud compute ssh "{{sandbox_user}}@{{gcp_instance}}" \
+      --zone="{{gcp_zone}}" \
+      --project="{{gcp_project}}" \
+      --tunnel-through-iap \
+      --command="sudo tail -n 100 -f /var/log/cloud-init-output.log"
 
-# Encrypted off-cloud backup of /data via restic
+# Encrypted off-cloud backup of /data via restic (over GCP IAP SSH)
 backup:
     ./scripts/backup-state.sh
 
-# Restore encrypted /data snapshot onto a freshly provisioned sandbox
+# Restore encrypted /data snapshot onto a freshly provisioned GCP sandbox
 restore snapshot="latest":
     ./scripts/restore-state.sh "{{snapshot}}"
 
-# Validate shell scripts and Terraform/OpenTofu syntax locally
+# Validate shell scripts and OpenTofu syntax locally
 lint:
-    bash -n provision/*.sh providers/fly/*.sh scripts/*.sh
-    if command -v shellcheck >/dev/null 2>&1; then shellcheck provision/*.sh providers/fly/*.sh scripts/*.sh; fi
-    if command -v tofu >/dev/null 2>&1; then tofu -chdir=providers/gcp fmt -check; fi
+    bash -n provision/*.sh scripts/*.sh
+    if command -v shellcheck >/dev/null 2>&1; then shellcheck provision/*.sh scripts/*.sh; fi
+    if command -v tofu >/dev/null 2>&1; then tofu -chdir=terraform fmt -check; fi

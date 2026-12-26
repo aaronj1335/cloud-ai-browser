@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Restores the latest encrypted restic snapshot of /data onto a freshly provisioned sandbox
-# on any cloud provider (GCP, Fly.io, etc.).
+# Restores an encrypted restic snapshot of /data onto a GCP Compute Engine sandbox over IAP SSH.
 set -euo pipefail
 
 if [[ -f ".env" ]]; then
@@ -10,18 +9,20 @@ if [[ -f ".env" ]]; then
   set +a
 fi
 
-TS_HOSTNAME="${TS_HOSTNAME:-cloud-ai-browser}"
+GCP_PROJECT_ID="${GCP_PROJECT_ID:-}"
+GCP_ZONE="${GCP_ZONE:-us-west1-a}"
+GCP_INSTANCE_NAME="${GCP_INSTANCE_NAME:-cloud-ai-browser}"
 SANDBOX_USER="${SANDBOX_USER:-sandbox}"
 SNAPSHOT="${1:-latest}"
 
-for var in RESTIC_REPOSITORY RESTIC_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+for var in GCP_PROJECT_ID RESTIC_REPOSITORY RESTIC_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
   if [[ -z "${!var:-}" ]]; then
     echo "Error: ${var} must be set in .env or environment." >&2
     exit 1
   fi
 done
 
-echo "Restoring snapshot '${SNAPSHOT}' onto ${SANDBOX_USER}@${TS_HOSTNAME}..."
+echo "Restoring snapshot '${SNAPSHOT}' onto ${SANDBOX_USER}@${GCP_INSTANCE_NAME} (${GCP_ZONE})..."
 
 {
   printf 'export RESTIC_REPOSITORY=%q\n' "${RESTIC_REPOSITORY}"
@@ -32,7 +33,6 @@ echo "Restoring snapshot '${SNAPSHOT}' onto ${SANDBOX_USER}@${TS_HOSTNAME}..."
 set -euo pipefail
 SNAPSHOT="$1"
 
-# Stop Chrome if managed by user systemd (ignore if running under supervisor on Fly.io)
 systemctl --user stop browser-chrome.service 2>/dev/null || true
 
 restic restore "${SNAPSHOT}" --target / --overwrite always
@@ -45,6 +45,10 @@ sudo /opt/cloud-ai-browser/provision/link-persistent-data.sh
 
 systemctl --user start browser-chrome.service 2>/dev/null || true
 EOF
-} | ssh "${SANDBOX_USER}@${TS_HOSTNAME}" bash -s -- "${SNAPSHOT}"
+} | gcloud compute ssh "${SANDBOX_USER}@${GCP_INSTANCE_NAME}" \
+  --zone="${GCP_ZONE}" \
+  --project="${GCP_PROJECT_ID}" \
+  --tunnel-through-iap \
+  -- -T bash -s -- "${SNAPSHOT}"
 
-echo "Restore complete. If running on Fly.io, restart the machine with 'just stop fly && just start fly' to reload Chrome."
+echo "Restore complete."

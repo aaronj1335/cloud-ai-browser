@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Encrypted off-cloud backup of /data (browser profiles & Antigravity state) using restic.
-# Runs from your local machine over Tailscale SSH so state stays completely independent of your cloud provider.
+# Runs from your local machine over GCP IAP SSH without exposing any public ports.
 set -euo pipefail
 
 if [[ -f ".env" ]]; then
@@ -10,18 +10,20 @@ if [[ -f ".env" ]]; then
   set +a
 fi
 
-TS_HOSTNAME="${TS_HOSTNAME:-cloud-ai-browser}"
+GCP_PROJECT_ID="${GCP_PROJECT_ID:-}"
+GCP_ZONE="${GCP_ZONE:-us-west1-a}"
+GCP_INSTANCE_NAME="${GCP_INSTANCE_NAME:-cloud-ai-browser}"
 SANDBOX_USER="${SANDBOX_USER:-sandbox}"
 DATA_DIR="${DATA_DIR:-/data}"
 
-for var in RESTIC_REPOSITORY RESTIC_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+for var in GCP_PROJECT_ID RESTIC_REPOSITORY RESTIC_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
   if [[ -z "${!var:-}" ]]; then
     echo "Error: ${var} must be set in .env or environment." >&2
     exit 1
   fi
 done
 
-echo "Backing up ${DATA_DIR} on ${SANDBOX_USER}@${TS_HOSTNAME} to ${RESTIC_REPOSITORY}..."
+echo "Backing up ${DATA_DIR} on ${SANDBOX_USER}@${GCP_INSTANCE_NAME} (${GCP_ZONE}) to ${RESTIC_REPOSITORY}..."
 
 # Pass restic credentials over stdin (never in remote argv) alongside a single-quoted remote script
 {
@@ -53,6 +55,10 @@ restic backup \
 
 restic forget --keep-daily 7 --keep-weekly 4 --prune
 EOF
-} | ssh "${SANDBOX_USER}@${TS_HOSTNAME}" bash -s -- "${DATA_DIR}"
+} | gcloud compute ssh "${SANDBOX_USER}@${GCP_INSTANCE_NAME}" \
+  --zone="${GCP_ZONE}" \
+  --project="${GCP_PROJECT_ID}" \
+  --tunnel-through-iap \
+  -- -T bash -s -- "${DATA_DIR}"
 
 echo "Backup complete."

@@ -1,6 +1,6 @@
 # Antigravity Configuration & Guardrails
 
-Keep your Antigravity customizations (skills, rules, and browser permissions) version-controlled here so they travel with your sandbox whenever you swap cloud providers.
+Keep your Antigravity customizations (skills, rules, and browser permissions) version-controlled here so they travel with your sandbox across VM rebuilds.
 
 ## Recommended Browser Guardrails
 

@@ -28,20 +28,36 @@ resource "google_compute_disk" "data" {
   }
 }
 
-# Explicitly block all public inbound traffic to this VM.
-# All SSH and HTTPS desktop access goes privately over Tailscale.
+# Allow SSH strictly from Google Cloud's Identity-Aware Proxy (IAP) TCP
+# forwarding range (35.235.240.0/20). All admin access (SSH and local port
+# forwarding to noVNC) flows through `gcloud compute ssh --tunnel-through-iap`
+# with zero VPN or network-stack changes on client devices.
+resource "google_compute_firewall" "allow_iap_ssh" {
+  name          = "${var.instance_name}-allow-iap-ssh"
+  network       = var.network
+  direction     = "INGRESS"
+  priority      = 90
+  target_tags   = [var.instance_name]
+  source_ranges = ["35.235.240.0/20"]
+
+  allow {
+    protocol = "tcp"
+    ports    = ["22"]
+  }
+}
+
+# Explicitly block all other public inbound traffic to this VM.
 resource "google_compute_firewall" "deny_all_ingress" {
-  name        = "${var.instance_name}-deny-ingress"
-  network     = var.network
-  direction   = "INGRESS"
-  priority    = 100
-  target_tags = [var.instance_name]
+  name          = "${var.instance_name}-deny-ingress"
+  network       = var.network
+  direction     = "INGRESS"
+  priority      = 100
+  target_tags   = [var.instance_name]
+  source_ranges = ["0.0.0.0/0"]
 
   deny {
     protocol = "all"
   }
-
-  source_ranges = ["0.0.0.0/0"]
 }
 
 resource "google_compute_instance" "sandbox" {
@@ -67,18 +83,17 @@ resource "google_compute_instance" "sandbox" {
 
   network_interface {
     network = var.network
-    # Ephemeral public IP for outbound internet & direct Tailscale WireGuard NAT traversal
+    # Ephemeral public IP provides free outbound internet access (browser egress,
+    # apt/GitHub, and outbound Antigravity Remote Control) while inbound traffic
+    # remains completely blocked except via GCP IAP above.
     access_config {}
   }
 
   metadata = {
     enable-oslogin = "FALSE"
-    user-data = templatefile("${path.module}/../shared/cloud-init.yaml.tftpl", {
+    user-data = templatefile("${path.module}/cloud-init.yaml.tftpl", {
       repo_url              = var.repo_url
       sandbox_user          = var.sandbox_user
-      ts_authkey            = var.ts_authkey
-      ts_hostname           = var.ts_hostname
-      ts_exit_node          = var.ts_exit_node
       screen_resolution     = var.screen_resolution
       chrome_password_store = var.chrome_password_store
       data_device           = "/dev/disk/by-id/google-sandbox-data"

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Provider-agnostic Ubuntu 24.04 runtime installer for cloud-ai-browser.
-# Works identically on GCP Compute Engine, Fly.io Docker builds, or any Linux VM/mini PC.
+# Ubuntu 24.04 runtime installer for cloud-ai-browser on GCP Compute Engine.
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
@@ -9,7 +8,6 @@ SANDBOX_USER="${SANDBOX_USER:-sandbox}"
 INSTALL_ANTIGRAVITY_APP="${INSTALL_ANTIGRAVITY_APP:-true}"
 INSTALL_ANTIGRAVITY_CLI="${INSTALL_ANTIGRAVITY_CLI:-true}"
 INSTALL_CHROME="${INSTALL_CHROME:-true}"
-INSTALL_TAILSCALE="${INSTALL_TAILSCALE:-true}"
 
 log() {
   printf '[install-runtime] %s\n' "$*"
@@ -40,7 +38,6 @@ apt-get install -y --no-install-recommends \
   procps \
   restic \
   sudo \
-  supervisor \
   unzip \
   websockify \
   x11-utils \
@@ -49,13 +46,15 @@ apt-get install -y --no-install-recommends \
   xterm \
   xvfb
 
-# Create non-root sandbox user if not present
+# Create non-root sandbox user if not present (or ensure sudo access if pre-created by GCP guest agent)
 if ! id -u "${SANDBOX_USER}" >/dev/null 2>&1; then
   log "Creating user '${SANDBOX_USER}'..."
   useradd -m -s /bin/bash -G sudo "${SANDBOX_USER}"
-  echo "${SANDBOX_USER} ALL=(ALL) NOPASSWD:ALL" > "/etc/sudoers.d/${SANDBOX_USER}"
-  chmod 0440 "/etc/sudoers.d/${SANDBOX_USER}"
+else
+  usermod -aG sudo "${SANDBOX_USER}"
 fi
+echo "${SANDBOX_USER} ALL=(ALL) NOPASSWD:ALL" > "/etc/sudoers.d/${SANDBOX_USER}"
+chmod 0440 "/etc/sudoers.d/${SANDBOX_USER}"
 
 SANDBOX_HOME="$(getent passwd "${SANDBOX_USER}" | cut -d: -f6)"
 
@@ -78,12 +77,6 @@ if [[ "${INSTALL_CHROME}" == "true" ]] && ! command -v google-chrome-stable >/de
   curl -fsSL "https://dl.google.com/linux/direct/google-chrome-stable_current_${ARCH}.deb" -o "${CHROME_DEB}"
   apt-get install -y "${CHROME_DEB}"
   rm -f "${CHROME_DEB}"
-fi
-
-# Install Tailscale
-if [[ "${INSTALL_TAILSCALE}" == "true" ]] && ! command -v tailscale >/dev/null 2>&1; then
-  log "Installing Tailscale..."
-  curl -fsSL https://tailscale.com/install.sh | sh
 fi
 
 # Install Google Antigravity App via official APT repository
@@ -117,7 +110,7 @@ if [[ -f "${SCRIPT_DIR}/openbox-menu.xml" ]]; then
   chown -R "${SANDBOX_USER}:${SANDBOX_USER}" "${SANDBOX_HOME}/.config/openbox"
 fi
 
-# Clean apt caches to keep container/VM images lean
+# Clean apt caches to keep VM disk lean
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 
