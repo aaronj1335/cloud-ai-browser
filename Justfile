@@ -28,6 +28,11 @@ up:
     export TF_VAR_sandbox_user="${SANDBOX_USER:-sandbox}"
     export TF_VAR_screen_resolution="${SCREEN_RESOLUTION:-1440x900x24}"
     export TF_VAR_chrome_password_store="${CHROME_PASSWORD_STORE:-}"
+    export TF_VAR_browser_allowed_domains="${BROWSER_ALLOWED_DOMAINS:-}"
+    export TF_VAR_browser_denied_domains="${BROWSER_DENIED_DOMAINS:-}"
+    export TF_VAR_browser_download_allowed_domains="${BROWSER_DOWNLOAD_ALLOWED_DOMAINS:-}"
+    export TF_VAR_browser_deny_downloads="${BROWSER_DENY_DOWNLOADS:-true}"
+    export TF_VAR_browser_strict_allowlist="${BROWSER_STRICT_ALLOWLIST:-false}"
     "${TF_BIN}" -chdir=terraform init
     "${TF_BIN}" -chdir=terraform apply
 
@@ -124,6 +129,26 @@ logs-bootstrap:
       --project="{{gcp_project}}" \
       --tunnel-through-iap \
       --command="sudo tail -n 100 -f /var/log/cloud-init-output.log"
+
+# Push BROWSER_* domain allowlist settings from .env to a running VM and restart Antigravity App
+sync-allowlist:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    {
+      printf 'export SANDBOX_USER=%q\n' "${SANDBOX_USER:-sandbox}"
+      printf 'export BROWSER_ALLOWED_DOMAINS=%q\n' "${BROWSER_ALLOWED_DOMAINS:-}"
+      printf 'export BROWSER_DENIED_DOMAINS=%q\n' "${BROWSER_DENIED_DOMAINS:-}"
+      printf 'export BROWSER_DOWNLOAD_ALLOWED_DOMAINS=%q\n' "${BROWSER_DOWNLOAD_ALLOWED_DOMAINS:-}"
+      printf 'export BROWSER_DENY_DOWNLOADS=%q\n' "${BROWSER_DENY_DOWNLOADS:-true}"
+      printf 'export BROWSER_STRICT_ALLOWLIST=%q\n' "${BROWSER_STRICT_ALLOWLIST:-false}"
+      cat provision/configure-browser-allowlist.sh
+    } | gcloud compute ssh "{{sandbox_user}}@{{gcp_instance}}" \
+      --zone="{{gcp_zone}}" \
+      --project="{{gcp_project}}" \
+      --tunnel-through-iap \
+      -- -T sudo bash -s
+    just app-restart
 
 # Start Antigravity App on the VM via systemd
 app-start:

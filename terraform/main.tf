@@ -92,11 +92,16 @@ resource "google_compute_instance" "sandbox" {
   metadata = {
     enable-oslogin = "FALSE"
     user-data = templatefile("${path.module}/cloud-init.yaml.tftpl", {
-      repo_url              = var.repo_url
-      sandbox_user          = var.sandbox_user
-      screen_resolution     = var.screen_resolution
-      chrome_password_store = var.chrome_password_store
-      data_device           = "/dev/disk/by-id/google-sandbox-data"
+      repo_url                         = var.repo_url
+      sandbox_user                     = var.sandbox_user
+      screen_resolution                = var.screen_resolution
+      chrome_password_store            = var.chrome_password_store
+      browser_allowed_domains          = var.browser_allowed_domains
+      browser_denied_domains           = var.browser_denied_domains
+      browser_download_allowed_domains = var.browser_download_allowed_domains
+      browser_deny_downloads           = var.browser_deny_downloads
+      browser_strict_allowlist         = var.browser_strict_allowlist
+      data_device                      = "/dev/disk/by-id/google-sandbox-data"
     })
   }
 

@@ -98,7 +98,7 @@ gcloud services enable compute.googleapis.com iap.googleapis.com
 cp .env.example .env
 ```
 
-Edit `.env` and set `GCP_PROJECT_ID="YOUR_PROJECT_ID"` (all other defaults work out of the box—optionally set `GCP_MACHINE_TYPE="e2-medium"` for a cheaper 4 GB RAM VM).
+Edit `.env` and set `GCP_PROJECT_ID="YOUR_PROJECT_ID"` (all other defaults work out of the box—optionally set `GCP_MACHINE_TYPE="e2-medium"` for a cheaper 4 GB RAM VM, and set `BROWSER_ALLOWED_DOMAINS="github.com,docs.python.org"` to pre-configure the Antigravity browser domain allowlist automatically on boot).
 
 ### 4. Provision the VM
 
@@ -127,7 +127,7 @@ just logs-bootstrap
    - **Recommended (Antigravity App):** Sign in with your Google Account, open **Settings → Environments → Remote Control**, and toggle **Enable Remote Control** on.
    - Scan the pairing QR code from **Antigravity Mobile** (Android / iOS), or select your VM from the device switcher at https://antigravity.google.com.
    - *(Optional `agy` CLI mode:)* Right-click the desktop to launch **Google Chrome**, open `chrome://inspect/#remote-debugging`, enable **Allow remote debugging for this browser instance**, and run `agy remote-control start --name cloud-ai-browser` over `just ssh`.
-3. Configure **Browser Actuation Rules** to allowlist only the domains you want the agent to visit (see [`config/antigravity/README.md`](config/antigravity/README.md)).
+3. Verify or update **Browser Actuation Rules**: any domains you listed in `BROWSER_ALLOWED_DOMAINS` (and `BROWSER_DENIED_DOMAINS` / `BROWSER_DENY_DOWNLOADS`) in `.env` are applied automatically during provisioning to both Antigravity App and `agy` CLI. To update them later on a running VM, edit `.env` and run `just sync-allowlist` (see [`config/antigravity/README.md`](config/antigravity/README.md)).
 
 Once paired, you can close `just open` and drive the sandbox from **Antigravity Web** or **Antigravity Mobile** with no VPN or `gcloud` running on your devices. Because `antigravity-app.service` starts automatically on boot and stops cleanly on shutdown, stopping and starting the VM (via `just stop`/`just start` or the Google Cloud mobile app) brings Antigravity Remote Control back online automatically.
 
@@ -141,6 +141,7 @@ just stop             # Stop compute when idle (cleanly stops Antigravity App; p
 just start            # Resume the VM (auto-starts desktop, Chrome, and Antigravity App)
 just open             # Temporarily open the VM desktop at http://127.0.0.1:6080 via IAP
 just ssh              # Open an interactive shell on the VM via IAP
+just sync-allowlist   # Push BROWSER_* allowlist rules from .env to the VM and restart Antigravity App
 just app-start        # Start Antigravity App on the VM via systemd
 just app-stop         # Stop Antigravity App cleanly on the VM via systemd
 just app-restart      # Restart Antigravity App on the VM via systemd

@@ -6,5 +6,8 @@ gcp_region     = "us-west1"
 gcp_zone       = "us-west1-a"
 machine_type   = "e2-standard-2"
 
+# Optional: pre-configure Antigravity browser domain allowlist
+# browser_allowed_domains = "github.com,docs.python.org,localhost:3000"
+
 # Point to your fork if you customize provision/ scripts
 repo_url = "https://github.com/aaronj1335/cloud-ai-browser.git"
