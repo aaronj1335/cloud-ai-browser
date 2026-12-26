@@ -13,6 +13,11 @@ write_files:
       SANDBOX_USER=${sandbox_user}
       SCREEN_RESOLUTION=${screen_resolution}
       CHROME_PASSWORD_STORE=${chrome_password_store}
+      BROWSER_ALLOWED_DOMAINS=${jsonencode(browser_allowed_domains)}
+      BROWSER_DENIED_DOMAINS=${jsonencode(browser_denied_domains)}
+      BROWSER_DOWNLOAD_ALLOWED_DOMAINS=${jsonencode(browser_download_allowed_domains)}
+      BROWSER_DENY_DOWNLOADS=${browser_deny_downloads}
+      BROWSER_STRICT_ALLOWLIST=${browser_strict_allowlist}
       DATA_DIR=/data
       DISPLAY=:1
 
@@ -53,6 +58,7 @@ runcmd:
     set +a
     /opt/cloud-ai-browser/provision/install-runtime.sh
     /opt/cloud-ai-browser/provision/link-persistent-data.sh
+    /opt/cloud-ai-browser/provision/configure-browser-allowlist.sh
 
   # 4. Install and enable user systemd services with lingering so desktop runs headless
   - |

@@ -68,3 +68,33 @@ variable "chrome_password_store" {
   type        = string
   default     = ""
 }
+
+variable "browser_allowed_domains" {
+  description = "Comma-separated domains the Antigravity browser agent may visit without prompting"
+  type        = string
+  default     = ""
+}
+
+variable "browser_denied_domains" {
+  description = "Comma-separated domains the Antigravity browser agent must never visit"
+  type        = string
+  default     = ""
+}
+
+variable "browser_download_allowed_domains" {
+  description = "Comma-separated domains the Antigravity browser agent may download files from"
+  type        = string
+  default     = ""
+}
+
+variable "browser_deny_downloads" {
+  description = "Deny all browser file downloads when browser_download_allowed_domains is empty"
+  type        = bool
+  default     = true
+}
+
+variable "browser_strict_allowlist" {
+  description = "Also enforce browser_allowed_domains via root-owned /etc/antigravity/admin_settings.json (hard-blocks other domains)"
+  type        = bool
+  default     = false
+}
