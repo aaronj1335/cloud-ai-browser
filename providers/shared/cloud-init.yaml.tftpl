@@ -1,0 +1,84 @@
+#cloud-config
+# Shared provider-agnostic cloud-init bootstrap for any Ubuntu 24.04 VM
+# (GCP Compute Engine, Vultr, DigitalOcean, Hetzner, AWS EC2, etc.).
+package_update: true
+packages:
+  - git
+  - curl
+
+write_files:
+  - path: /etc/cloud-ai-browser.env
+    permissions: '0640'
+    owner: root:root
+    content: |
+      SANDBOX_USER=${sandbox_user}
+      TS_HOSTNAME=${ts_hostname}
+      TS_EXIT_NODE=${ts_exit_node}
+      SCREEN_RESOLUTION=${screen_resolution}
+      CHROME_PASSWORD_STORE=${chrome_password_store}
+      DATA_DIR=/data
+      DISPLAY=:1
+
+runcmd:
+  # 1. Mount persistent /data disk if a dedicated data device is attached
+  - |
+    set -euo pipefail
+    mkdir -p /data
+    DATA_DEV="${data_device}"
+    if [[ -n "$${DATA_DEV}" ]] && [[ -b "$${DATA_DEV}" ]]; then
+      if ! blkid "$${DATA_DEV}" >/dev/null 2>&1; then
+        mkfs.ext4 -F -L sandbox-data "$${DATA_DEV}"
+      fi
+      if ! mountpoint -q /data; then
+        mount "$${DATA_DEV}" /data
+      fi
+      UUID="$(blkid -s UUID -o value "$${DATA_DEV}")"
+      if ! grep -q "$${UUID}" /etc/fstab; then
+        echo "UUID=$${UUID} /data ext4 defaults,nofail 0 2" >> /etc/fstab
+      fi
+    fi
+
+  # 2. Clone this repo (or update if re-run) into /opt/cloud-ai-browser
+  - |
+    set -euo pipefail
+    if [[ ! -d /opt/cloud-ai-browser/.git ]]; then
+      git clone --depth=1 "${repo_url}" /opt/cloud-ai-browser
+    else
+      git -C /opt/cloud-ai-browser pull --ff-only || true
+    fi
+    chmod +x /opt/cloud-ai-browser/provision/*.sh
+
+  # 3. Install desktop, Chrome, Node 22, Tailscale, Antigravity App & CLI
+  - |
+    set -euo pipefail
+    set -a
+    source /etc/cloud-ai-browser.env
+    set +a
+    /opt/cloud-ai-browser/provision/install-runtime.sh
+    /opt/cloud-ai-browser/provision/link-persistent-data.sh
+
+  # 4. Join Tailscale with SSH, optional exit node, and HTTPS Serve for noVNC
+  - |
+    set -euo pipefail
+    set -a
+    source /etc/cloud-ai-browser.env
+    set +a
+    TS_AUTHKEY='${ts_authkey}' /opt/cloud-ai-browser/provision/configure-tailscale.sh
+
+  # 5. Install and enable user systemd services with lingering so desktop runs headless
+  - |
+    set -euo pipefail
+    SANDBOX_USER="${sandbox_user}"
+    SANDBOX_HOME="$(getent passwd "$${SANDBOX_USER}" | cut -d: -f6)"
+    SANDBOX_UID="$(id -u "$${SANDBOX_USER}")"
+
+    mkdir -p "$${SANDBOX_HOME}/.config/systemd/user"
+    cp /opt/cloud-ai-browser/provision/systemd/*.service "$${SANDBOX_HOME}/.config/systemd/user/"
+    chown -R "$${SANDBOX_USER}:$${SANDBOX_USER}" "$${SANDBOX_HOME}/.config/systemd"
+    chown root:"$${SANDBOX_USER}" /etc/cloud-ai-browser.env
+
+    loginctl enable-linger "$${SANDBOX_USER}"
+    sleep 2
+    sudo -u "$${SANDBOX_USER}" XDG_RUNTIME_DIR="/run/user/$${SANDBOX_UID}" systemctl --user daemon-reload
+    sudo -u "$${SANDBOX_USER}" XDG_RUNTIME_DIR="/run/user/$${SANDBOX_UID}" systemctl --user enable --now desktop-session.service
+    sudo -u "$${SANDBOX_USER}" XDG_RUNTIME_DIR="/run/user/$${SANDBOX_UID}" systemctl --user enable --now browser-chrome.service

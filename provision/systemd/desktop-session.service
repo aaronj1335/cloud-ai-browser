@@ -1,0 +1,14 @@
+[Unit]
+Description=Virtual X11 Desktop (Xvfb + Openbox + x11vnc + noVNC)
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=DISPLAY=:1
+EnvironmentFile=-/etc/cloud-ai-browser.env
+ExecStart=/opt/cloud-ai-browser/provision/start-desktop.sh
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

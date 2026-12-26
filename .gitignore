@@ -1,0 +1,23 @@
+# Local secrets & environment
+.env
+.env.*
+!.env.example
+
+# OpenTofu / Terraform
+**/.terraform/
+**/.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+override.tf
+override.tf.json
+
+# Fly.io local generated config
+providers/fly/fly.toml
+
+# OS / editor noise
+.DS_Store
+*.swp
+*.swo

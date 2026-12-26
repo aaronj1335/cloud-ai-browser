@@ -1,0 +1,15 @@
+[Unit]
+Description=Persistent Google Chrome Instance on Virtual Display
+After=desktop-session.service
+Requires=desktop-session.service
+
+[Service]
+Type=simple
+Environment=DISPLAY=:1
+EnvironmentFile=-/etc/cloud-ai-browser.env
+ExecStart=/opt/cloud-ai-browser/provision/start-chrome.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
