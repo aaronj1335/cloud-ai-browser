@@ -125,6 +125,50 @@ logs-bootstrap:
       --tunnel-through-iap \
       --command="sudo tail -n 100 -f /var/log/cloud-init-output.log"
 
+# Start Antigravity App on the VM via systemd
+app-start:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    gcloud compute ssh "{{sandbox_user}}@{{gcp_instance}}" \
+      --zone="{{gcp_zone}}" \
+      --project="{{gcp_project}}" \
+      --tunnel-through-iap \
+      --command='XDG_RUNTIME_DIR="/run/user/$(id -u)" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" systemctl --user start antigravity-app.service'
+
+# Stop Antigravity App cleanly on the VM via systemd
+app-stop:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    gcloud compute ssh "{{sandbox_user}}@{{gcp_instance}}" \
+      --zone="{{gcp_zone}}" \
+      --project="{{gcp_project}}" \
+      --tunnel-through-iap \
+      --command='XDG_RUNTIME_DIR="/run/user/$(id -u)" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" systemctl --user stop antigravity-app.service'
+
+# Restart Antigravity App on the VM via systemd
+app-restart:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    gcloud compute ssh "{{sandbox_user}}@{{gcp_instance}}" \
+      --zone="{{gcp_zone}}" \
+      --project="{{gcp_project}}" \
+      --tunnel-through-iap \
+      --command='XDG_RUNTIME_DIR="/run/user/$(id -u)" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" systemctl --user restart antigravity-app.service'
+
+# Show Antigravity App systemd service status on the VM
+app-status:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    gcloud compute ssh "{{sandbox_user}}@{{gcp_instance}}" \
+      --zone="{{gcp_zone}}" \
+      --project="{{gcp_project}}" \
+      --tunnel-through-iap \
+      --command='XDG_RUNTIME_DIR="/run/user/$(id -u)" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" systemctl --user status antigravity-app.service --no-pager'
+
 # Encrypted off-cloud backup of /data via restic (over GCP IAP SSH)
 backup:
     ./scripts/backup-state.sh

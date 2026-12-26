@@ -123,13 +123,13 @@ just logs-bootstrap
    just open
    ```
    This forwards `127.0.0.1:6080` to the VM's noVNC desktop and opens it in your browser. Keep the terminal open while signing in, then press `Ctrl+C` when done.
-2. On the desktop, right-click anywhere to open the menu:
-   - **Recommended (Antigravity App):** Launch **Antigravity App**, sign in with your Google Account, open **Settings → Environments → Remote Control**, and toggle **Enable Remote Control** on.
+2. **Antigravity App** auto-starts on the desktop via `antigravity-app.service` (if you closed it, right-click anywhere on the desktop to relaunch it):
+   - **Recommended (Antigravity App):** Sign in with your Google Account, open **Settings → Environments → Remote Control**, and toggle **Enable Remote Control** on.
    - Scan the pairing QR code from **Antigravity Mobile** (Android / iOS), or select your VM from the device switcher at https://antigravity.google.com.
-   - *(Optional `agy` CLI mode:)* Launch **Google Chrome**, open `chrome://inspect/#remote-debugging`, enable **Allow remote debugging for this browser instance**, and run `agy remote-control start --name cloud-ai-browser` over `just ssh`.
+   - *(Optional `agy` CLI mode:)* Right-click the desktop to launch **Google Chrome**, open `chrome://inspect/#remote-debugging`, enable **Allow remote debugging for this browser instance**, and run `agy remote-control start --name cloud-ai-browser` over `just ssh`.
 3. Configure **Browser Actuation Rules** to allowlist only the domains you want the agent to visit (see [`config/antigravity/README.md`](config/antigravity/README.md)).
 
-Once paired, you can close `just open` and drive the sandbox from **Antigravity Web** or **Antigravity Mobile** with no VPN or `gcloud` running on your devices.
+Once paired, you can close `just open` and drive the sandbox from **Antigravity Web** or **Antigravity Mobile** with no VPN or `gcloud` running on your devices. Because `antigravity-app.service` starts automatically on boot and stops cleanly on shutdown, stopping and starting the VM (via `just stop`/`just start` or the Google Cloud mobile app) brings Antigravity Remote Control back online automatically.
 
 ---
 
@@ -137,10 +137,14 @@ Once paired, you can close `just open` and drive the sandbox from **Antigravity 
 
 ```bash
 just status           # Check whether the VM is RUNNING or TERMINATED
-just stop             # Stop compute when idle (keeps /data intact; pay only for disk)
-just start            # Resume the VM
+just stop             # Stop compute when idle (cleanly stops Antigravity App; pay only for disk)
+just start            # Resume the VM (auto-starts desktop, Chrome, and Antigravity App)
 just open             # Temporarily open the VM desktop at http://127.0.0.1:6080 via IAP
 just ssh              # Open an interactive shell on the VM via IAP
+just app-start        # Start Antigravity App on the VM via systemd
+just app-stop         # Stop Antigravity App cleanly on the VM via systemd
+just app-restart      # Restart Antigravity App on the VM via systemd
+just app-status       # Check Antigravity App systemd service status
 just logs-bootstrap   # Tail cloud-init first-boot logs via IAP
 just backup           # Optional: encrypted restic snapshot of /data to R2/S3/B2
 just restore          # Optional: restore latest encrypted restic snapshot onto a new VM

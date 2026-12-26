@@ -1,0 +1,17 @@
+[Unit]
+Description=Google Antigravity App on Virtual Display
+After=desktop-session.service
+Requires=desktop-session.service
+PartOf=desktop-session.service
+
+[Service]
+Type=simple
+Environment=DISPLAY=:1
+EnvironmentFile=-/etc/cloud-ai-browser.env
+ExecStart=/opt/cloud-ai-browser/provision/start-antigravity.sh
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

@@ -86,3 +86,7 @@ runcmd:
       XDG_RUNTIME_DIR="/run/user/$${SANDBOX_UID}" \
       DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$${SANDBOX_UID}/bus" \
       systemctl --user enable --now browser-chrome.service
+    sudo -u "$${SANDBOX_USER}" \
+      XDG_RUNTIME_DIR="/run/user/$${SANDBOX_UID}" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$${SANDBOX_UID}/bus" \
+      systemctl --user enable --now antigravity-app.service

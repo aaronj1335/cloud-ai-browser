@@ -33,17 +33,26 @@ echo "Restoring snapshot '${SNAPSHOT}' onto ${SANDBOX_USER}@${GCP_INSTANCE_NAME}
 set -euo pipefail
 SNAPSHOT="$1"
 
-systemctl --user stop browser-chrome.service 2>/dev/null || true
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
+
+systemctl --user stop antigravity-app.service browser-chrome.service 2>/dev/null || true
 
 restic restore "${SNAPSHOT}" --target / --overwrite always
 
-# Clear stale Chrome singleton locks from previous hostname/PID
-rm -f /data/chrome-profile/SingletonLock /data/chrome-profile/SingletonSocket /data/chrome-profile/SingletonCookie
+# Clear stale Chromium/Electron singleton locks from previous hostname/PID
+rm -f \
+  /data/chrome-profile/SingletonLock \
+  /data/chrome-profile/SingletonSocket \
+  /data/chrome-profile/SingletonCookie \
+  /data/antigravity-config/SingletonLock \
+  /data/antigravity-config/SingletonSocket \
+  /data/antigravity-config/SingletonCookie
 
 # Re-ensure symlinks and permissions
 sudo /opt/cloud-ai-browser/provision/link-persistent-data.sh
 
-systemctl --user start browser-chrome.service 2>/dev/null || true
+systemctl --user start browser-chrome.service antigravity-app.service 2>/dev/null || true
 EOF
 } | gcloud compute ssh "${SANDBOX_USER}@${GCP_INSTANCE_NAME}" \
   --zone="${GCP_ZONE}" \
