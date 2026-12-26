@@ -14,9 +14,6 @@ crash.log
 override.tf
 override.tf.json
 
-# Fly.io local generated config
-providers/fly/fly.toml
-
 # OS / editor noise
 .DS_Store
 *.swp

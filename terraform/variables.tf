@@ -46,7 +46,7 @@ variable "data_disk_size_gb" {
 }
 
 variable "repo_url" {
-  description = "Git repository URL cloned by cloud-init to run shared provision scripts"
+  description = "Git repository URL cloned by cloud-init to run provision scripts"
   type        = string
   default     = "https://github.com/aaronj1335/cloud-ai-browser.git"
 }
@@ -55,24 +55,6 @@ variable "sandbox_user" {
   description = "Non-root Linux user inside the VM"
   type        = string
   default     = "sandbox"
-}
-
-variable "ts_authkey" {
-  description = "Tailscale reusable auth key (pass via TF_VAR_ts_authkey from .env)"
-  type        = string
-  sensitive   = true
-}
-
-variable "ts_hostname" {
-  description = "Tailscale MagicDNS hostname"
-  type        = string
-  default     = "cloud-ai-browser"
-}
-
-variable "ts_exit_node" {
-  description = "Optional Tailscale exit node name or IP for outbound browser traffic"
-  type        = string
-  default     = ""
 }
 
 variable "screen_resolution" {

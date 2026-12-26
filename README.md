@@ -1,161 +1,161 @@
 # cloud-ai-browser
 
-A provider-swappable cloud VM sandbox for running a persistent, authenticated browser driven by **Google Antigravity**—accessible privately over **Tailscale** with zero public ports exposed.
+A dedicated **Google Cloud (GCP Compute Engine)** VM sandbox for running a persistent, authenticated browser driven by **Google Antigravity**—with **zero public inbound ports** and **zero VPN or network-stack changes** on your laptop or phone.
 
 ## Why This Exists
 
-Running an AI-driven browser on your personal laptop mixes agent sessions with your daily profile, files, and local network. Moving the browser and Antigravity into a dedicated cloud sandbox gives you strong isolation—while keeping your setup codified in Git so you can move between **GCP**, **Fly.io**, or any Ubuntu 24.04 host (Vultr, DigitalOcean, Hetzner, AWS, or a home mini PC) in minutes.
+Running an AI-driven browser on your personal laptop mixes agent sessions with your daily browser profile, files, and local network. Moving the browser and Antigravity into an isolated GCP VM gives you:
+
+- **Day-to-day control from any device (laptop or phone):** Use **Antigravity Web** (`antigravity.google.com`) or **Antigravity Mobile** (Android / iOS) via **Remote Control**—including live browser streaming and takeover—over Antigravity's outbound encrypted connection.
+- **Zero client VPN or network modifications:** Initial setup and occasional desktop access use **GCP Identity-Aware Proxy (IAP)** through `gcloud compute ssh --tunnel-through-iap`, which runs inside a single terminal process and disappears the moment you close it.
+- **Zero public inbound ports:** An explicit deny-all firewall rule blocks public internet traffic; only Google's IAP range (`35.235.240.0/20`) can reach SSH, gated by your Google IAM login.
+- **Low idle cost:** Pause the VM with `just stop` when you're not using it (your persistent `/data` disk stays intact for ~$4–5/month).
 
 ## Architecture
 
 ```text
-Your Laptop / Phone
-  ├── Antigravity Web / Mobile (Remote Control) or Antigravity App (SSH)
-  └── Browser ──► Tailscale HTTPS (https://<host>.<tailnet>.ts.net) ──► noVNC (:6080)
-                                                                            │
-┌───────────────────────────────────────────────────────────────────────────▼──┐
-│ Cloud Sandbox (GCP Compute Engine  OR  Fly.io Machine  OR  Any Ubuntu VM)    │
+Your Phone / Laptop (Day-to-Day — No VPN, No CLI Needed)
+  └── Antigravity Mobile / Web ──► Encrypted Remote Control Relay ──┐
+                                                                    │
+Your Laptop (Initial Setup / Maintenance Only)                      │
+  └── Browser (http://127.0.0.1:6080)                               │
+        └── `just open` (gcloud IAP SSH tunnel, no VPN)             │
+              │                                                     │
+┌─────────────▼─────────────────────────────────────────────────────▼──────────┐
+│ GCP Compute Engine VM (Ubuntu 24.04)                                         │
+│ Firewall: ALLOW TCP/22 from IAP (35.235.240.0/20) ONLY · DENY ALL else       │
 │                                                                              │
-│  ┌──────────────────────┐   ┌─────────────────────────────────────────────┐  │
-│  │ Tailscale            │   │ Lightweight Desktop (:1 via Xvfb + Openbox) │  │
-│  │ • Zero public ports  │   │ • Antigravity App (built-in browser)        │  │
-│  │ • Tailscale SSH      │   │ • Google Chrome (for `agy` / `/browser`)    │  │
-│  │ • Optional Exit Node │   │ • x11vnc + noVNC bound only to 127.0.0.1    │  │
-│  └──────────────────────┘   └─────────────────────────────────────────────┘  │
+│  ┌────────────────────────────────────────────────────────────────────────┐  │
+│  │ Lightweight Desktop (:1 via Xvfb + Openbox)                            │  │
+│  │ • Antigravity App (built-in browser + Remote Control)                  │  │
+│  │ • Google Chrome (for `agy` / `/browser`)                               │  │
+│  │ • x11vnc + noVNC bound strictly to 127.0.0.1:6080                      │  │
+│  └────────────────────────────────────────────────────────────────────────┘  │
 │                                                                              │
-│  Persistent Volume (/data): browser profiles, Antigravity state, Tailscale   │
+│  Dedicated Persistent Disk (/data): browser profiles & Antigravity state     │
 └──────────────────────────────────────────────┬───────────────────────────────┘
                                                │ (optional `just backup` / `restore`)
                                                ▼
                                Encrypted `restic` backups (Cloudflare R2 / S3 / B2)
 ```
 
-### Design Principles for Easy Provider Swapping
-
-1. **95% shared runtime, 5% cloud wrapper:** Everything inside [`provision/`](provision/) runs identically on GCP, Fly.io, and any stock Ubuntu 24.04 VM.
-2. **Zero cloud-specific networking:** Tailscale handles SSH, HTTPS access to the desktop (`tailscale serve`), and stable MagicDNS naming—no public IPs, open firewalls, or DNS updates when swapping clouds.
-3. **Optional home IP egress:** Many websites challenge datacenter IPs. Setting `TS_EXIT_NODE` routes outbound browser traffic through a Tailscale exit node (e.g., an Apple TV, Android TV, or Raspberry Pi at home) while keeping all browser/agent execution sandboxed in the cloud.
-4. **Cloud-agnostic encrypted state:** [`scripts/backup-state.sh`](scripts/backup-state.sh) and [`scripts/restore-state.sh`](scripts/restore-state.sh) snapshot `/data` with `restic` to any S3-compatible bucket (Cloudflare R2, Backblaze B2, AWS S3) so your profiles survive provider swaps.
-
 ---
 
 ## Two Supported Antigravity Browser Modes
 
-Both the **Antigravity App** and **Antigravity CLI (`agy`)** are installed on the sandbox:
+Both the **Antigravity App** and **Antigravity CLI (`agy`)** are installed on the VM:
 
 | Mode | How it works | Best for |
 | :--- | :--- | :--- |
-| **Antigravity App + Built-in Browser** *(Recommended)* | Open the sandbox desktop via noVNC, launch `antigravity-app`, sign in, and turn on **Settings → Environments → Remote Control**. Log into your sites in the App's built-in browser once. | Persistent isolated cookies, no Chrome remote-debugging prompts, live takeover from Antigravity Mobile. |
-| **Antigravity CLI (`agy`) + Chrome `/browser`** | Run `agy remote-control start --name cloud-ai-browser` (or connect from your laptop's Antigravity App via **Connect over SSH**). Enable `chrome://inspect/#remote-debugging` in Chrome on the desktop. | Explicit `/browser` workflows, DevTools profiling/traces, or SSH-first workflows. |
+| **Antigravity App + Built-in Browser** *(Recommended)* | Open the VM desktop once via `just open`, launch **Antigravity App**, sign in, and turn on **Settings → Environments → Remote Control**. | Persistent isolated cookies, no Chrome remote-debugging prompts, live **Watch live / Take control** from **Antigravity Mobile** & **Web**. |
+| **Antigravity CLI (`agy`) + Chrome `/browser`** | Run `agy remote-control start --name cloud-ai-browser` over `just ssh`. Enable `chrome://inspect/#remote-debugging` in Chrome on the desktop. | Explicit `/browser` workflows or DevTools profiling/traces. |
 
 ---
 
 ## Prerequisites
 
-* A [Tailscale](https://tailscale.com) account + a **reusable auth key** (`TS_AUTHKEY`) from the Tailscale admin console.
-  * Enable **HTTPS Certificates** and **MagicDNS** in Tailscale DNS settings so `tailscale serve` works out of the box.
-* [`just`](https://github.com/casey/just) (recommended; or run the underlying commands directly).
-* For **GCP**: [`tofu`](https://opentofu.org) (or `terraform`) and `gcloud` CLI authenticated (`gcloud auth application-default login`).
-* For **Fly.io**: [`flyctl`](https://fly.io/docs/flyctl/install/) authenticated (`fly auth login`).
+Install on your laptop:
+- [`gcloud`](https://cloud.google.com/sdk/docs/install) (Google Cloud CLI)
+- [`tofu`](https://opentofu.org/docs/intro/install/) (OpenTofu, or `terraform`)
+- [`just`](https://github.com/casey/just) (command runner)
+
+On **macOS (Homebrew)**:
+```bash
+brew install --cask google-cloud-sdk
+brew install opentofu just
+```
 
 ---
 
-## Quickstart
+## Setup Walkthrough
 
-### 1. Configure Environment
+### 1. Create a GCP Project & Enable Billing
+
+1. Open the [Google Cloud Console](https://console.cloud.google.com) and sign in.
+2. Click the project dropdown in the top-left bar → **New Project**, name it (e.g. `cloud-ai-browser`), and click **Create**.
+3. Select the new project in that dropdown and copy its **Project ID** (lowercase with hyphens/numbers, e.g. `cloud-ai-browser-452100`).
+4. In the left menu (`☰`), go to **Billing** and link a billing account to this project.
+
+### 2. Authenticate `gcloud` & Enable APIs
+
+Run these once from your laptop terminal (replacing `YOUR_PROJECT_ID`):
+
+```bash
+# Sign in for gcloud CLI commands (`just open`, `just ssh`, `just stop`, `just start`)
+gcloud auth login
+
+# Sign in for OpenTofu/Terraform (separate credential file — don't skip!)
+gcloud auth application-default login
+
+# Target your project and enable Compute Engine + IAP
+gcloud config set project YOUR_PROJECT_ID
+gcloud services enable compute.googleapis.com iap.googleapis.com
+```
+
+### 3. Configure `.env`
 
 ```bash
 cp .env.example .env
-# Edit .env with your TS_AUTHKEY, chosen hostname, and provider settings
 ```
 
-### 2A. Deploy on GCP Compute Engine (supports stop/start to pay pennies when idle)
+Edit `.env` and set `GCP_PROJECT_ID="YOUR_PROJECT_ID"` (all other defaults work out of the box—optionally set `GCP_MACHINE_TYPE="e2-medium"` for a cheaper 4 GB RAM VM).
+
+### 4. Provision the VM
 
 ```bash
-cp providers/gcp/terraform.tfvars.example providers/gcp/terraform.tfvars
-# Fill in gcp_project_id (and optional machine_type / region)
-
-just up gcp
+just up
 ```
 
-Wait ~2–3 minutes for `cloud-init` to finish installing the runtime, then check status:
+Review the 4 resources OpenTofu creates (`google_compute_disk`, two `google_compute_firewall` rules for IAP SSH + deny-all ingress, and `google_compute_instance`), then type `yes`.
+
+Wait ~2–3 minutes for first-boot provisioning (`cloud-init`) to finish installing Chrome, Antigravity, and the virtual desktop. You can watch progress live over IAP:
 
 ```bash
-just ssh                  # Connects over Tailscale SSH (zero public SSH port)
-just logs-bootstrap       # Tail cloud-init progress on first boot
+just logs-bootstrap
 ```
 
-Save money when not using it (keeps your persistent `/data` disk intact):
+*(Look for `Runtime installation complete.` and cloud-init reaching `finish: modules-final`.)*
 
-```bash
-just stop gcp
-just start gcp
-```
+### 5. First-Time Sign-In & Pair Your Phone
 
-### 2B. Deploy on Fly.io (persistent Machine + Volume, zero public ports)
-
-```bash
-just up fly
-```
-
-Stop/start the Fly Machine anytime (volume at `/data` persists across stops):
-
-```bash
-just stop fly
-just start fly
-```
-
----
-
-## First-Time Sign-In (Desktop Access)
-
-1. Open the private desktop URL (only reachable from devices on your Tailnet):
+1. Open the VM desktop over a temporary GCP IAP tunnel:
    ```bash
    just open
-   # Opens https://<TS_HOSTNAME>.<your-tailnet>.ts.net/vnc.html?autoconnect=1&resize=remote
    ```
-2. On the desktop, right-click anywhere to open the menu (or run from a terminal):
-   * **Option 1 (Antigravity App):** Launch **Antigravity App**, sign in, enable **Settings → Environments → Remote Control**, and log into any sites you want inside its built-in browser.
-   * **Option 2 (`agy` CLI + `/browser`):** Launch **Google Chrome**, open `chrome://inspect/#remote-debugging`, enable **Allow remote debugging for this browser instance**, and log into your sites. Then run `agy` over `just ssh` and enable `agy remote-control start --name cloud-ai-browser`.
-3. Lock down **Browser Actuation Rules** (allowlist only the domains you want the agent to visit—see [`config/antigravity/README.md`](config/antigravity/README.md)).
+   This forwards `127.0.0.1:6080` to the VM's noVNC desktop and opens it in your browser. Keep the terminal open while signing in, then press `Ctrl+C` when done.
+2. On the desktop, right-click anywhere to open the menu:
+   - **Recommended (Antigravity App):** Launch **Antigravity App**, sign in with your Google Account, open **Settings → Environments → Remote Control**, and toggle **Enable Remote Control** on.
+   - Scan the pairing QR code from **Antigravity Mobile** (Android / iOS), or select your VM from the device switcher at https://antigravity.google.com.
+   - *(Optional `agy` CLI mode:)* Launch **Google Chrome**, open `chrome://inspect/#remote-debugging`, enable **Allow remote debugging for this browser instance**, and run `agy remote-control start --name cloud-ai-browser` over `just ssh`.
+3. Configure **Browser Actuation Rules** to allowlist only the domains you want the agent to visit (see [`config/antigravity/README.md`](config/antigravity/README.md)).
+
+Once paired, you can close `just open` and drive the sandbox from **Antigravity Web** or **Antigravity Mobile** with no VPN or `gcloud` running on your devices.
 
 ---
 
-## Swapping Cloud Providers
-
-Because state is decoupled from compute and networking uses Tailscale, migrating from GCP to Fly.io (or any other host) takes four commands:
+## Day-to-Day Commands
 
 ```bash
-# 1. Snapshot /data (browser profiles & Antigravity config) to your encrypted R2/S3/B2 bucket
-just backup
-
-# 2. Tear down the old provider
-just destroy gcp
-
-# 3. Bring up the new provider
-just up fly
-
-# 4. Restore your encrypted state onto the new machine
-just restore
+just status           # Check whether the VM is RUNNING or TERMINATED
+just stop             # Stop compute when idle (keeps /data intact; pay only for disk)
+just start            # Resume the VM
+just open             # Temporarily open the VM desktop at http://127.0.0.1:6080 via IAP
+just ssh              # Open an interactive shell on the VM via IAP
+just logs-bootstrap   # Tail cloud-init first-boot logs via IAP
+just backup           # Optional: encrypted restic snapshot of /data to R2/S3/B2
+just restore          # Optional: restore latest encrypted restic snapshot onto a new VM
+just destroy          # Delete the VM, disk, and firewall rules (run `just backup` first!)
 ```
-
-### Adding Another Cloud Provider (Vultr, DigitalOcean, Hetzner, AWS, or Home Box)
-
-* **Cloud VM:** Create a ~35-line OpenTofu module under `providers/<name>/` that spawns an Ubuntu 24.04 VM (2+ vCPU, 4+ GB RAM), blocks inbound public ports, and passes [`providers/shared/cloud-init.yaml.tftpl`](providers/shared/cloud-init.yaml.tftpl) as user-data.
-* **Existing Linux box / home mini PC:** Clone this repo on Ubuntu 24.04 and run:
-  ```bash
-  sudo ./provision/install-runtime.sh
-  sudo TS_AUTHKEY="tskey-auth-..." TS_HOSTNAME="cloud-ai-browser" ./provision/configure-tailscale.sh
-  ```
 
 ---
 
 ## Security Notes
 
-* **Zero public ports:** Both GCP (explicit deny-ingress firewall rule) and Fly.io (no `[http_service]` / `[[services]]`) refuse public inbound connections. Access is exclusively through Tailscale.
-* **No secrets in Git:** `.env`, `terraform.tfvars`, and state files are gitignored. Never commit `TS_AUTHKEY`, `RESTIC_PASSWORD`, or browser profiles.
-* **Prompt-injection defense:** Always configure Antigravity's Browser Actuation Rules to allowlist only trusted sites, and treat this sandbox as untrusted relative to your personal laptop.
-* **Linux keyring note for profile portability:** By default Chrome encrypts cookies using a local keyring tied to the machine. If you want Chrome cookies to restore cleanly across providers without re-signing in, you can set `CHROME_PASSWORD_STORE=basic` in `.env` (only advisable because this VM is a dedicated single-purpose sandbox and `restic` backups are encrypted at rest).
+- **Zero public ports:** [`terraform/main.tf`](terraform/main.tf) blocks all public inbound traffic (`priority = 100`) and allows TCP port 22 strictly from Google's IAP forwarding range `35.235.240.0/20` (`priority = 90`), authenticated via your Google Cloud IAM permissions.
+- **Localhost-only VNC:** `x11vnc` and `noVNC` bind exclusively to `127.0.0.1` inside the VM and are only reachable while you actively run an IAP SSH port-forward (`just open`).
+- **No secrets in Git:** `.env`, `*.tfvars`, and Terraform state files are gitignored. Never commit credentials or browser profiles.
+- **Prompt-injection defense:** Always configure Antigravity's Browser Actuation Rules to allowlist only trusted domains, and treat this VM as isolated from your personal laptop.
+- **Linux keyring note for profile portability:** By default Chrome encrypts cookies using a local keyring tied to the machine. If you want Chrome cookies to restore cleanly onto a freshly rebuilt VM via `restic`, you can set `CHROME_PASSWORD_STORE=basic` in `.env` (only advisable because this VM is a dedicated single-purpose sandbox and `restic` backups are encrypted at rest).
 
 ## License
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Starts the virtual X11 display, Openbox window manager, x11vnc (localhost only),
-# and noVNC/websockify (localhost only, exposed privately via Tailscale Serve).
+# and noVNC/websockify (localhost only, accessed privately via GCP IAP SSH port forwarding).
 set -euo pipefail
 
 export DISPLAY="${DISPLAY:-:1}"
@@ -39,7 +39,7 @@ x11vnc \
   -xkb \
   -quiet &
 
-# Bind noVNC web gateway strictly to localhost (Tailscale Serve proxies HTTPS -> here)
+# Bind noVNC web gateway strictly to localhost (reached via GCP IAP SSH tunnel)
 websockify \
   --web=/usr/share/novnc/ \
   "127.0.0.1:${NOVNC_PORT}" \
