@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Restores an encrypted restic snapshot of /data onto a GCP Compute Engine sandbox over IAP SSH.
+# Restores a GCP Persistent Disk snapshot onto the /data disk of cloud-ai-browser.
+# Runs entirely through the GCP API from your local machine — zero backup
+# credentials ever enter the untrusted sandbox VM.
 set -euo pipefail
 
 if [[ -f ".env" ]]; then
@@ -10,54 +12,115 @@ if [[ -f ".env" ]]; then
 fi
 
 GCP_PROJECT_ID="${GCP_PROJECT_ID:-}"
+GCP_REGION="${GCP_REGION:-us-west1}"
 GCP_ZONE="${GCP_ZONE:-us-west1-a}"
 GCP_INSTANCE_NAME="${GCP_INSTANCE_NAME:-cloud-ai-browser}"
-SANDBOX_USER="${SANDBOX_USER:-sandbox}"
+DATA_DISK_NAME="${GCP_INSTANCE_NAME}-data"
 SNAPSHOT="${1:-latest}"
 
-for var in GCP_PROJECT_ID RESTIC_REPOSITORY RESTIC_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
-  if [[ -z "${!var:-}" ]]; then
-    echo "Error: ${var} must be set in .env or environment." >&2
+if [[ -z "${GCP_PROJECT_ID}" ]]; then
+  echo "Error: GCP_PROJECT_ID must be set in .env or environment." >&2
+  exit 1
+fi
+
+if [[ "${SNAPSHOT}" == "latest" ]]; then
+  SNAPSHOT="$(gcloud compute snapshots list \
+    --project="${GCP_PROJECT_ID}" \
+    --filter="labels.disk=${DATA_DISK_NAME} AND status=READY" \
+    --sort-by="~creationTimestamp" \
+    --limit=1 \
+    --format="value(name)")"
+  if [[ -z "${SNAPSHOT}" ]]; then
+    echo "Error: no READY GCP snapshots found with label disk=${DATA_DISK_NAME}." >&2
     exit 1
   fi
-done
+fi
 
-echo "Restoring snapshot '${SNAPSHOT}' onto ${SANDBOX_USER}@${GCP_INSTANCE_NAME} (${GCP_ZONE})..."
+# Verify target snapshot exists and is READY
+SNAP_STATUS="$(gcloud compute snapshots describe "${SNAPSHOT}" \
+  --project="${GCP_PROJECT_ID}" \
+  --format="value(status)")"
+if [[ "${SNAP_STATUS}" != "READY" ]]; then
+  echo "Error: snapshot '${SNAPSHOT}' is in status '${SNAP_STATUS}' (expected READY)." >&2
+  exit 1
+fi
 
-{
-  printf 'export RESTIC_REPOSITORY=%q\n' "${RESTIC_REPOSITORY}"
-  printf 'export RESTIC_PASSWORD=%q\n' "${RESTIC_PASSWORD}"
-  printf 'export AWS_ACCESS_KEY_ID=%q\n' "${AWS_ACCESS_KEY_ID}"
-  printf 'export AWS_SECRET_ACCESS_KEY=%q\n' "${AWS_SECRET_ACCESS_KEY}"
-  cat <<'EOF'
-set -euo pipefail
-SNAPSHOT="$1"
-
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
-
-systemctl --user stop antigravity-app.service browser-chrome.service 2>/dev/null || true
-
-restic restore "${SNAPSHOT}" --target / --overwrite always
-
-# Clear stale Chromium/Electron singleton locks from previous hostname/PID
-rm -f \
-  /data/chrome-profile/SingletonLock \
-  /data/chrome-profile/SingletonSocket \
-  /data/chrome-profile/SingletonCookie \
-  /data/antigravity-config/SingletonLock \
-  /data/antigravity-config/SingletonSocket \
-  /data/antigravity-config/SingletonCookie
-
-# Re-ensure symlinks and permissions
-sudo /opt/cloud-ai-browser/provision/link-persistent-data.sh
-
-systemctl --user start browser-chrome.service antigravity-app.service 2>/dev/null || true
-EOF
-} | gcloud compute ssh "${SANDBOX_USER}@${GCP_INSTANCE_NAME}" \
+# Inspect existing data disk properties so Terraform-managed name, type, size, and snapshot policy are preserved
+DISK_TYPE="$(gcloud compute disks describe "${DATA_DISK_NAME}" \
   --zone="${GCP_ZONE}" \
   --project="${GCP_PROJECT_ID}" \
-  --tunnel-through-iap \
-  -- -T bash -s -- "${SNAPSHOT}"
+  --format="value(type.basename())")"
+DISK_SIZE="$(gcloud compute disks describe "${DATA_DISK_NAME}" \
+  --zone="${GCP_ZONE}" \
+  --project="${GCP_PROJECT_ID}" \
+  --format="value(sizeGb)")"
+DISK_POLICIES="$(gcloud compute disks describe "${DATA_DISK_NAME}" \
+  --zone="${GCP_ZONE}" \
+  --project="${GCP_PROJECT_ID}" \
+  --format="value(resourcePolicies[].basename().list(separator=,))" || true)"
 
-echo "Restore complete."
+VM_STATUS="$(gcloud compute instances describe "${GCP_INSTANCE_NAME}" \
+  --zone="${GCP_ZONE}" \
+  --project="${GCP_PROJECT_ID}" \
+  --format="value(status)")"
+
+WAS_RUNNING="false"
+if [[ "${VM_STATUS}" == "RUNNING" ]]; then
+  WAS_RUNNING="true"
+  echo "Stopping ${GCP_INSTANCE_NAME} before swapping /data disk..."
+  gcloud compute instances stop "${GCP_INSTANCE_NAME}" \
+    --zone="${GCP_ZONE}" \
+    --project="${GCP_PROJECT_ID}"
+fi
+
+# Take a cheap incremental safety snapshot before replacing the disk
+SAFETY_PREFIX="$(printf '%s' "${DATA_DISK_NAME}" | cut -c1-24 | sed 's/-*$//')"
+SAFETY_SNAP="${SAFETY_PREFIX}-pre-restore-$(date -u +%Y%m%d-%H%M%S)"
+echo "Creating safety pre-restore snapshot '${SAFETY_SNAP}'..."
+gcloud compute disks snapshot "${DATA_DISK_NAME}" \
+  --zone="${GCP_ZONE}" \
+  --project="${GCP_PROJECT_ID}" \
+  --snapshot-names="${SAFETY_SNAP}" \
+  --storage-location="${GCP_REGION}" \
+  --labels="managed-by=cloud-ai-browser,disk=${DATA_DISK_NAME},kind=pre-restore"
+
+echo "Detaching and replacing '${DATA_DISK_NAME}' from snapshot '${SNAPSHOT}'..."
+gcloud compute instances detach-disk "${GCP_INSTANCE_NAME}" \
+  --device-name="sandbox-data" \
+  --zone="${GCP_ZONE}" \
+  --project="${GCP_PROJECT_ID}"
+
+gcloud compute disks delete "${DATA_DISK_NAME}" \
+  --zone="${GCP_ZONE}" \
+  --project="${GCP_PROJECT_ID}" \
+  --quiet
+
+gcloud compute disks create "${DATA_DISK_NAME}" \
+  --source-snapshot="${SNAPSHOT}" \
+  --type="${DISK_TYPE}" \
+  --size="${DISK_SIZE}GB" \
+  --zone="${GCP_ZONE}" \
+  --project="${GCP_PROJECT_ID}"
+
+if [[ -n "${DISK_POLICIES}" ]]; then
+  gcloud compute disks add-resource-policies "${DATA_DISK_NAME}" \
+    --resource-policies="${DISK_POLICIES}" \
+    --zone="${GCP_ZONE}" \
+    --project="${GCP_PROJECT_ID}"
+fi
+
+gcloud compute instances attach-disk "${GCP_INSTANCE_NAME}" \
+  --disk="${DATA_DISK_NAME}" \
+  --device-name="sandbox-data" \
+  --mode="rw" \
+  --zone="${GCP_ZONE}" \
+  --project="${GCP_PROJECT_ID}"
+
+if [[ "${WAS_RUNNING}" == "true" ]]; then
+  echo "Restarting ${GCP_INSTANCE_NAME}..."
+  gcloud compute instances start "${GCP_INSTANCE_NAME}" \
+    --zone="${GCP_ZONE}" \
+    --project="${GCP_PROJECT_ID}"
+fi
+
+echo "Restore complete from snapshot '${SNAPSHOT}' (previous disk saved as '${SAFETY_SNAP}')."

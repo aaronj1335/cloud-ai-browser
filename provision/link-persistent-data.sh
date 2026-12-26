@@ -1,33 +1,47 @@
 #!/usr/bin/env bash
-# Ensures persistent /data directories exist and are symlinked into SANDBOX_USER's home.
-# Keeps browser cookies and Antigravity state isolated on the dedicated GCP data disk
-# for zero-friction stop/start, OS rebuilds, and optional restic backups.
+# Ensures persistent /data directories exist with restrictive 0700 permissions
+# and are symlinked into SANDBOX_USER's home without operating as root on
+# user-writable paths (preventing symlink/TOCTOU escalation).
 set -euo pipefail
 
 SANDBOX_USER="${SANDBOX_USER:-sandbox}"
 DATA_DIR="${DATA_DIR:-/data}"
 SANDBOX_HOME="$(getent passwd "${SANDBOX_USER}" | cut -d: -f6)"
 
-mkdir -p \
-  "${DATA_DIR}/gemini" \
-  "${DATA_DIR}/chrome-profile" \
-  "${DATA_DIR}/antigravity-config" \
-  "${DATA_DIR}/antigravity-local-share" \
-  "${DATA_DIR}/downloads" \
-  "${DATA_DIR}/workspace" \
-  "${SANDBOX_HOME}/.config" \
-  "${SANDBOX_HOME}/.local/share"
+if [[ "${EUID}" -ne 0 ]]; then
+  echo "Please run as root (e.g. sudo $0)" >&2
+  exit 1
+fi
+
+# Ensure top-level /data exists (root-owned, traversable) and subdirectories are 0700 SANDBOX_USER
+install -d -m 0755 -o root -g root "${DATA_DIR}"
+for sub in gemini chrome-profile antigravity-config antigravity-local-share downloads workspace; do
+  target="${DATA_DIR}/${sub}"
+  if [[ -L "${target}" ]]; then
+    echo "Refusing to operate on symlinked data directory: ${target}" >&2
+    exit 1
+  fi
+  install -d -m 0700 -o "${SANDBOX_USER}" -g "${SANDBOX_USER}" "${target}"
+done
+
+# Perform all operations inside SANDBOX_HOME strictly as SANDBOX_USER (never as root)
+sudo -u "${SANDBOX_USER}" -H bash -euo pipefail -s -- "${DATA_DIR}" "${SANDBOX_HOME}" <<'EOF'
+DATA_DIR="$1"
+SANDBOX_HOME="$2"
+
+mkdir -p "${SANDBOX_HOME}/.config" "${SANDBOX_HOME}/.local/share"
+chmod 0700 "${SANDBOX_HOME}" "${SANDBOX_HOME}/.config" "${SANDBOX_HOME}/.local" "${SANDBOX_HOME}/.local/share"
 
 link_dir() {
   local target="$1"
   local link_path="$2"
 
   if [[ -L "${link_path}" ]]; then
-    return 0
-  fi
-
-  if [[ -d "${link_path}" ]]; then
-    # Preserve any existing files before replacing with symlink
+    if [[ "$(readlink "${link_path}")" == "${target}" ]]; then
+      return 0
+    fi
+    rm -f "${link_path}"
+  elif [[ -d "${link_path}" ]]; then
     cp -an "${link_path}/." "${target}/" 2>/dev/null || true
     rm -rf "${link_path}"
   fi
@@ -41,13 +55,4 @@ link_dir "${DATA_DIR}/antigravity-config" "${SANDBOX_HOME}/.config/Antigravity"
 link_dir "${DATA_DIR}/antigravity-local-share" "${SANDBOX_HOME}/.local/share/Antigravity"
 link_dir "${DATA_DIR}/downloads" "${SANDBOX_HOME}/Downloads"
 link_dir "${DATA_DIR}/workspace" "${SANDBOX_HOME}/workspace"
-
-chown -R "${SANDBOX_USER}:${SANDBOX_USER}" \
-  "${DATA_DIR}/gemini" \
-  "${DATA_DIR}/chrome-profile" \
-  "${DATA_DIR}/antigravity-config" \
-  "${DATA_DIR}/antigravity-local-share" \
-  "${DATA_DIR}/downloads" \
-  "${DATA_DIR}/workspace" \
-  "${SANDBOX_HOME}/.config" \
-  "${SANDBOX_HOME}/.local"
+EOF

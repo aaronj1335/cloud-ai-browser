@@ -6,8 +6,17 @@ gcp_region     = "us-west1"
 gcp_zone       = "us-west1-a"
 machine_type   = "e2-standard-2"
 
-# Optional: pre-configure Antigravity browser domain allowlist
+# Intentional autonomous browsing defaults (Turbo mode + JS execution enabled)
+antigravity_permission_preset = "turbo"
+browser_js_execution_policy   = "not_enforced"
+
+# Optional: pin a specific commit SHA for reproducible/verified cloud-init bootstrap
+# repo_ref = "0123456789abcdef0123456789abcdef01234567"
+
+# Optional: pre-configure Antigravity browser domain allowlist / DNS blocklist
 # browser_allowed_domains = "github.com,docs.python.org,localhost:3000"
+# browser_denied_domains  = "mail.google.com,drive.google.com"
+# dns_blocked_domains     = "oastify.com,interact.sh,burpcollaborator.net"
 
 # Point to your fork if you customize provision/ scripts
 repo_url = "https://github.com/aaronj1335/cloud-ai-browser.git"

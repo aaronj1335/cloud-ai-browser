@@ -8,18 +8,28 @@ output "zone" {
   value       = google_compute_instance.sandbox.zone
 }
 
-output "ssh_command" {
-  description = "Connect to the VM over GCP IAP SSH (no public ports or client VPN)"
-  value       = "gcloud compute ssh ${var.sandbox_user}@${google_compute_instance.sandbox.name} --zone=${google_compute_instance.sandbox.zone} --project=${var.gcp_project_id} --tunnel-through-iap"
+output "vpc_network" {
+  description = "Dedicated isolated VPC network name"
+  value       = google_compute_network.sandbox.name
 }
 
-output "desktop_tunnel_command" {
-  description = "Forward the VM noVNC desktop to http://127.0.0.1:6080 over GCP IAP"
-  value       = "gcloud compute ssh ${var.sandbox_user}@${google_compute_instance.sandbox.name} --zone=${google_compute_instance.sandbox.zone} --project=${var.gcp_project_id} --tunnel-through-iap -- -N -L 127.0.0.1:6080:127.0.0.1:6080"
+output "data_disk_name" {
+  description = "Persistent /data disk name"
+  value       = google_compute_disk.data.name
+}
+
+output "ssh_command" {
+  description = "Connect as your OS Login admin user over GCP IAP SSH (zero public ports or client VPN)"
+  value       = "gcloud compute ssh ${google_compute_instance.sandbox.name} --zone=${google_compute_instance.sandbox.zone} --project=${var.gcp_project_id} --tunnel-through-iap -- -o ForwardAgent=no -o ForwardX11=no -o IdentitiesOnly=yes"
+}
+
+output "desktop_command" {
+  description = "Open an on-demand authenticated native VNC session over GCP IAP"
+  value       = "just open"
 }
 
 output "stop_command" {
-  description = "Stop the VM when idle to pay only for persistent disk (~$4-5/mo)"
+  description = "Stop the VM when idle to pay only for persistent disk + snapshots"
   value       = "gcloud compute instances stop ${google_compute_instance.sandbox.name} --zone=${google_compute_instance.sandbox.zone} --project=${var.gcp_project_id}"
 }
 

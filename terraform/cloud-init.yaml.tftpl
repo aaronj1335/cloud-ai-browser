@@ -1,5 +1,6 @@
 #cloud-config
 # GCP Compute Engine cloud-init bootstrap for Ubuntu 24.04.
+manage_resolv_conf: false
 package_update: true
 packages:
   - git
@@ -10,19 +11,25 @@ write_files:
     permissions: '0640'
     owner: root:root
     content: |
-      SANDBOX_USER=${sandbox_user}
-      SCREEN_RESOLUTION=${screen_resolution}
-      CHROME_PASSWORD_STORE=${chrome_password_store}
-      BROWSER_ALLOWED_DOMAINS=${jsonencode(browser_allowed_domains)}
-      BROWSER_DENIED_DOMAINS=${jsonencode(browser_denied_domains)}
-      BROWSER_DOWNLOAD_ALLOWED_DOMAINS=${jsonencode(browser_download_allowed_domains)}
-      BROWSER_DENY_DOWNLOADS=${browser_deny_downloads}
-      BROWSER_STRICT_ALLOWLIST=${browser_strict_allowlist}
-      DATA_DIR=/data
-      DISPLAY=:1
+      SANDBOX_USER='${sandbox_user}'
+      SCREEN_RESOLUTION='${screen_resolution}'
+      CHROME_PASSWORD_STORE='${chrome_password_store}'
+      ENABLE_CHROME_SERVICE='${enable_chrome_service}'
+      ANTIGRAVITY_PERMISSION_PRESET='${antigravity_permission_preset}'
+      BROWSER_JS_EXECUTION_POLICY='${browser_js_execution_policy}'
+      ANTIGRAVITY_DISABLE_PLUGINS='${antigravity_disable_plugins}'
+      ANTIGRAVITY_DISABLE_MARKETPLACE='${antigravity_disable_marketplace}'
+      BROWSER_ALLOWED_DOMAINS='${browser_allowed_domains}'
+      BROWSER_DENIED_DOMAINS='${browser_denied_domains}'
+      DNS_BLOCKED_DOMAINS='${dns_blocked_domains}'
+      BROWSER_DOWNLOAD_ALLOWED_DOMAINS='${browser_download_allowed_domains}'
+      BROWSER_DENY_DOWNLOADS='${browser_deny_downloads}'
+      BROWSER_STRICT_ALLOWLIST='${browser_strict_allowlist}'
+      DATA_DIR='/data'
+      DISPLAY=':1'
 
 runcmd:
-  # 1. Mount persistent /data disk
+  # 1. Mount persistent /data disk by stable GCE device-id with nodev,nosuid
   - |
     set -euo pipefail
     mkdir -p /data
@@ -32,67 +39,49 @@ runcmd:
         mkfs.ext4 -F -L sandbox-data "$${DATA_DEV}"
       fi
       if ! mountpoint -q /data; then
-        mount "$${DATA_DEV}" /data
+        mount -o defaults,nodev,nosuid "$${DATA_DEV}" /data
       fi
-      UUID="$(blkid -s UUID -o value "$${DATA_DEV}")"
-      if ! grep -q "$${UUID}" /etc/fstab; then
-        echo "UUID=$${UUID} /data ext4 defaults,nofail 0 2" >> /etc/fstab
+      if ! grep -qE "[[:space:]]/data[[:space:]]" /etc/fstab; then
+        echo "$${DATA_DEV} /data ext4 defaults,nofail,nodev,nosuid 0 2" >> /etc/fstab
       fi
     fi
 
-  # 2. Clone this repo (or update if re-run) into /opt/cloud-ai-browser
+  # 2. Clone this repo (optionally pinned to repo_ref) into root-owned /opt/cloud-ai-browser
   - |
     set -euo pipefail
+    REPO_REF="${repo_ref}"
     if [[ ! -d /opt/cloud-ai-browser/.git ]]; then
       git clone --depth=1 "${repo_url}" /opt/cloud-ai-browser
-    else
+    fi
+    if [[ -n "$${REPO_REF}" ]]; then
+      git -C /opt/cloud-ai-browser fetch --depth=1 origin "$${REPO_REF}"
+      git -C /opt/cloud-ai-browser checkout --detach FETCH_HEAD
+    elif [[ -d /opt/cloud-ai-browser/.git ]]; then
       git -C /opt/cloud-ai-browser pull --ff-only || true
     fi
-    chmod +x /opt/cloud-ai-browser/provision/*.sh
+    chown -R root:root /opt/cloud-ai-browser
+    chmod -R go-w /opt/cloud-ai-browser
+    chmod 0755 /opt/cloud-ai-browser/provision/*.sh
 
-  # 3. Install desktop, Chrome, Node 22, Antigravity App & CLI
+  # 3. Install runtime, harden host, link persistent data, apply policies & network sandbox
   - |
     set -euo pipefail
     set -a
+    # Values in /etc/cloud-ai-browser.env are single-quoted and Terraform-validated
     source /etc/cloud-ai-browser.env
     set +a
     /opt/cloud-ai-browser/provision/install-runtime.sh
     /opt/cloud-ai-browser/provision/link-persistent-data.sh
+
+    # Bind-mount /data/downloads with noexec,nodev,nosuid
+    if [[ -d /data/downloads ]] && ! mountpoint -q /data/downloads; then
+      mount --bind /data/downloads /data/downloads
+      mount -o remount,bind,noexec,nodev,nosuid /data/downloads
+    fi
+    if ! grep -qE "[[:space:]]/data/downloads[[:space:]]" /etc/fstab; then
+      echo "/data/downloads /data/downloads none bind,noexec,nodev,nosuid,nofail 0 0" >> /etc/fstab
+    fi
+
     /opt/cloud-ai-browser/provision/configure-browser-allowlist.sh
-
-  # 4. Install and enable user systemd services with lingering so desktop runs headless
-  - |
-    set -euo pipefail
-    SANDBOX_USER="${sandbox_user}"
-    SANDBOX_HOME="$(getent passwd "$${SANDBOX_USER}" | cut -d: -f6)"
-    SANDBOX_UID="$(id -u "$${SANDBOX_USER}")"
-
-    mkdir -p "$${SANDBOX_HOME}/.config/systemd/user"
-    cp /opt/cloud-ai-browser/provision/systemd/*.service "$${SANDBOX_HOME}/.config/systemd/user/"
-    chown -R "$${SANDBOX_USER}:$${SANDBOX_USER}" "$${SANDBOX_HOME}/.config/systemd"
-    chown root:"$${SANDBOX_USER}" /etc/cloud-ai-browser.env
-
-    loginctl enable-linger "$${SANDBOX_USER}"
-    for _ in $(seq 1 20); do
-      if [[ -S "/run/user/$${SANDBOX_UID}/bus" ]]; then
-        break
-      fi
-      sleep 0.5
-    done
-
-    sudo -u "$${SANDBOX_USER}" \
-      XDG_RUNTIME_DIR="/run/user/$${SANDBOX_UID}" \
-      DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$${SANDBOX_UID}/bus" \
-      systemctl --user daemon-reload
-    sudo -u "$${SANDBOX_USER}" \
-      XDG_RUNTIME_DIR="/run/user/$${SANDBOX_UID}" \
-      DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$${SANDBOX_UID}/bus" \
-      systemctl --user enable --now desktop-session.service
-    sudo -u "$${SANDBOX_USER}" \
-      XDG_RUNTIME_DIR="/run/user/$${SANDBOX_UID}" \
-      DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$${SANDBOX_UID}/bus" \
-      systemctl --user enable --now browser-chrome.service
-    sudo -u "$${SANDBOX_USER}" \
-      XDG_RUNTIME_DIR="/run/user/$${SANDBOX_UID}" \
-      DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$${SANDBOX_UID}/bus" \
-      systemctl --user enable --now antigravity-app.service
+    /opt/cloud-ai-browser/provision/configure-network-sandbox.sh
+    /opt/cloud-ai-browser/provision/install-systemd-services.sh
