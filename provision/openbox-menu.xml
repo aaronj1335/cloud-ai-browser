@@ -3,7 +3,7 @@
   <menu id="root-menu" label="cloud-ai-browser">
     <item label="Antigravity App">
       <action name="Execute">
-        <command>antigravity-app</command>
+        <command>/opt/cloud-ai-browser/provision/start-antigravity.sh</command>
       </action>
     </item>
     <item label="Google Chrome">

@@ -10,12 +10,12 @@ gcp_zone := env_var_or_default("GCP_ZONE", "us-west1-a")
 gcp_instance := env_var_or_default("GCP_INSTANCE_NAME", "cloud-ai-browser")
 gcp_machine_type := env_var_or_default("GCP_MACHINE_TYPE", "e2-standard-2")
 sandbox_user := env_var_or_default("SANDBOX_USER", "sandbox")
-local_novnc_port := env_var_or_default("LOCAL_NOVNC_PORT", "6080")
+local_vnc_port := env_var_or_default("LOCAL_VNC_PORT", "5901")
 
 default:
     @just --list
 
-# Provision and boot the GCP sandbox VM, persistent /data disk, and IAP firewall rules
+# Provision and boot the GCP sandbox VM, isolated VPC, egress firewall, persistent /data disk, and snapshot policy
 up:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -25,18 +25,28 @@ up:
     export TF_VAR_gcp_zone="${GCP_ZONE:-us-west1-a}"
     export TF_VAR_instance_name="${GCP_INSTANCE_NAME:-cloud-ai-browser}"
     export TF_VAR_machine_type="${GCP_MACHINE_TYPE:-e2-standard-2}"
+    export TF_VAR_repo_ref="${REPO_REF:-}"
+    export TF_VAR_enable_oslogin="${ENABLE_OSLOGIN:-true}"
+    export TF_VAR_enable_oslogin_2fa="${ENABLE_OSLOGIN_2FA:-false}"
+    export TF_VAR_enable_snapshot_schedule="${ENABLE_SNAPSHOT_SCHEDULE:-true}"
     export TF_VAR_sandbox_user="${SANDBOX_USER:-sandbox}"
     export TF_VAR_screen_resolution="${SCREEN_RESOLUTION:-1440x900x24}"
     export TF_VAR_chrome_password_store="${CHROME_PASSWORD_STORE:-}"
+    export TF_VAR_enable_chrome_service="${ENABLE_CHROME_SERVICE:-false}"
+    export TF_VAR_antigravity_permission_preset="${ANTIGRAVITY_PERMISSION_PRESET:-turbo}"
+    export TF_VAR_browser_js_execution_policy="${BROWSER_JS_EXECUTION_POLICY:-not_enforced}"
+    export TF_VAR_antigravity_disable_plugins="${ANTIGRAVITY_DISABLE_PLUGINS:-false}"
+    export TF_VAR_antigravity_disable_marketplace="${ANTIGRAVITY_DISABLE_MARKETPLACE:-true}"
     export TF_VAR_browser_allowed_domains="${BROWSER_ALLOWED_DOMAINS:-}"
     export TF_VAR_browser_denied_domains="${BROWSER_DENIED_DOMAINS:-}"
+    export TF_VAR_dns_blocked_domains="${DNS_BLOCKED_DOMAINS:-}"
     export TF_VAR_browser_download_allowed_domains="${BROWSER_DOWNLOAD_ALLOWED_DOMAINS:-}"
     export TF_VAR_browser_deny_downloads="${BROWSER_DENY_DOWNLOADS:-true}"
     export TF_VAR_browser_strict_allowlist="${BROWSER_STRICT_ALLOWLIST:-false}"
     "${TF_BIN}" -chdir=terraform init
     "${TF_BIN}" -chdir=terraform apply
 
-# Stop compute while preserving persistent /data disk (pay pennies/day while idle)
+# Stop compute while preserving persistent /data disk (pay only for disk + snapshots while idle)
 stop:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -64,7 +74,7 @@ status:
       --project="{{gcp_project}}" \
       --format="table(name,zone.basename(),machineType.basename(),status)"
 
-# Tear down all GCP resources (VM, persistent /data disk, firewall rules). Run `just backup` first!
+# Tear down all GCP resources (VM, VPC, firewall rules, persistent /data disk). Run `just backup` first!
 destroy:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -76,129 +86,223 @@ destroy:
     export TF_VAR_machine_type="${GCP_MACHINE_TYPE:-e2-standard-2}"
     "${TF_BIN}" -chdir=terraform destroy
 
-# Connect to the sandbox over GCP IAP SSH (zero public ports, no VPN/network changes)
+# Open an admin OS Login shell on the VM over GCP IAP SSH (agent/X11 forwarding disabled)
 ssh:
     #!/usr/bin/env bash
     set -euo pipefail
     : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
-    gcloud compute ssh "{{sandbox_user}}@{{gcp_instance}}" \
+    gcloud compute ssh "{{gcp_instance}}" \
       --zone="{{gcp_zone}}" \
       --project="{{gcp_project}}" \
-      --tunnel-through-iap
+      --tunnel-through-iap \
+      -- -o ForwardAgent=no -o ForwardX11=no -o IdentitiesOnly=yes -o ClearAllForwardings=yes
 
-# Forward the private noVNC desktop to localhost over GCP IAP and open it in your browser
+# Start an ephemeral, password-authenticated native VNC session over GCP IAP (no 24/7 VNC, no laptop browser risk)
 open:
     #!/usr/bin/env bash
     set -euo pipefail
     : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
-    PORT="{{local_novnc_port}}"
-    URL="http://127.0.0.1:${PORT}/vnc.html?autoconnect=1&resize=remote"
+    PORT="{{local_vnc_port}}"
+    VNC_URL="vnc://127.0.0.1:${PORT}"
 
-    # Wait in the background until the IAP tunnel + remote noVNC responds, then open browser
-    (
-      for _ in $(seq 1 60); do
-        if curl -sf --max-time 1 "http://127.0.0.1:${PORT}/vnc.html" >/dev/null 2>&1; then
-          if command -v open >/dev/null 2>&1; then
-            open "${URL}"
-          elif command -v xdg-open >/dev/null 2>&1; then
-            xdg-open "${URL}"
-          fi
-          break
-        fi
-        sleep 0.5
-      done
-    ) &
-    OPENER_PID=$!
-    trap 'kill "${OPENER_PID}" 2>/dev/null || true' EXIT INT TERM
+    # Generate an 8-char random one-time VNC password (standard RFB VNCAuth length)
+    VNC_PASSWORD="$(head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c1-8)"
 
-    echo "Opening GCP IAP tunnel to {{gcp_instance}} -> ${URL}"
-    echo "Keep this terminal open while using the desktop; press Ctrl+C to close."
-    gcloud compute ssh "{{sandbox_user}}@{{gcp_instance}}" \
+    TMP_DIR="$(mktemp -d)"
+    PASS_FIFO="${TMP_DIR}/vnc.fifo"
+    mkfifo -m 0600 "${PASS_FIFO}"
+    exec 3<>"${PASS_FIFO}"
+    printf '%s\n' "${VNC_PASSWORD}" >&3
+
+    cleanup() {
+      exec 3>&- 2>/dev/null || true
+      rm -rf "${TMP_DIR}"
+    }
+    trap cleanup EXIT INT TERM
+
+    echo "================================================================"
+    echo "On-demand native VNC over GCP IAP -> ${VNC_URL}"
+    echo "One-time VNC password: ${VNC_PASSWORD}"
+    echo "Keep this terminal open while using the desktop; Ctrl+C stops x11vnc."
+    echo "================================================================"
+
+    OPENED="false"
+    gcloud compute ssh "{{gcp_instance}}" \
       --zone="{{gcp_zone}}" \
       --project="{{gcp_project}}" \
       --tunnel-through-iap \
-      -- -N -o ExitOnForwardFailure=yes -L "127.0.0.1:${PORT}:127.0.0.1:6080"
+      -- -T \
+      -o ExitOnForwardFailure=yes \
+      -o ForwardAgent=no \
+      -o ForwardX11=no \
+      -o IdentitiesOnly=yes \
+      -o ServerAliveInterval=15 \
+      -o ServerAliveCountMax=3 \
+      -L "127.0.0.1:${PORT}:127.0.0.1:5901" \
+      sudo /opt/cloud-ai-browser/provision/vnc-session.sh \
+      3>&- <"${PASS_FIFO}" | while IFS= read -r line; do
+        if [[ "${line}" == "VNC_READY" ]] && [[ "${OPENED}" == "false" ]]; then
+          OPENED="true"
+          if [[ "$(uname -s)" == "Darwin" ]] && command -v open >/dev/null 2>&1; then
+            echo "Launching macOS Screen Sharing (${VNC_URL})..."
+            open "${VNC_URL}"
+          else
+            echo "Connect your VNC viewer (e.g. TigerVNC / Remmina) to 127.0.0.1:${PORT}"
+          fi
+        else
+          printf '%s\n' "${line}"
+        fi
+      done 3>&-
 
 # Tail cloud-init bootstrap progress on first boot over GCP IAP SSH
 logs-bootstrap:
     #!/usr/bin/env bash
     set -euo pipefail
     : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
-    gcloud compute ssh "{{sandbox_user}}@{{gcp_instance}}" \
+    gcloud compute ssh "{{gcp_instance}}" \
       --zone="{{gcp_zone}}" \
       --project="{{gcp_project}}" \
       --tunnel-through-iap \
-      --command="sudo tail -n 100 -f /var/log/cloud-init-output.log"
+      -- -o ForwardAgent=no -o ForwardX11=no -o IdentitiesOnly=yes -o ClearAllForwardings=yes \
+      "sudo tail -n 100 -f /var/log/cloud-init-output.log"
 
-# Push BROWSER_* domain allowlist settings from .env to a running VM and restart Antigravity App
+# Tail root-only dnsmasq DNS query audit logs (tamper-proof from the sandbox user)
+logs-dns lines="100":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    gcloud compute ssh "{{gcp_instance}}" \
+      --zone="{{gcp_zone}}" \
+      --project="{{gcp_project}}" \
+      --tunnel-through-iap \
+      -- -o ForwardAgent=no -o ForwardX11=no -o IdentitiesOnly=yes -o ClearAllForwardings=yes \
+      "sudo journalctl -u dnsmasq -n {{lines}} -f --no-pager"
+
+# Push Antigravity MDM, Chrome managed policy, and dnsmasq blocklist settings from .env to a running VM
 sync-allowlist:
     #!/usr/bin/env bash
     set -euo pipefail
     : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
     {
       printf 'export SANDBOX_USER=%q\n' "${SANDBOX_USER:-sandbox}"
+      printf 'export ANTIGRAVITY_PERMISSION_PRESET=%q\n' "${ANTIGRAVITY_PERMISSION_PRESET:-turbo}"
+      printf 'export BROWSER_JS_EXECUTION_POLICY=%q\n' "${BROWSER_JS_EXECUTION_POLICY:-not_enforced}"
+      printf 'export ANTIGRAVITY_DISABLE_PLUGINS=%q\n' "${ANTIGRAVITY_DISABLE_PLUGINS:-false}"
+      printf 'export ANTIGRAVITY_DISABLE_MARKETPLACE=%q\n' "${ANTIGRAVITY_DISABLE_MARKETPLACE:-true}"
       printf 'export BROWSER_ALLOWED_DOMAINS=%q\n' "${BROWSER_ALLOWED_DOMAINS:-}"
       printf 'export BROWSER_DENIED_DOMAINS=%q\n' "${BROWSER_DENIED_DOMAINS:-}"
+      printf 'export DNS_BLOCKED_DOMAINS=%q\n' "${DNS_BLOCKED_DOMAINS:-}"
       printf 'export BROWSER_DOWNLOAD_ALLOWED_DOMAINS=%q\n' "${BROWSER_DOWNLOAD_ALLOWED_DOMAINS:-}"
       printf 'export BROWSER_DENY_DOWNLOADS=%q\n' "${BROWSER_DENY_DOWNLOADS:-true}"
       printf 'export BROWSER_STRICT_ALLOWLIST=%q\n' "${BROWSER_STRICT_ALLOWLIST:-false}"
       cat provision/configure-browser-allowlist.sh
-    } | gcloud compute ssh "{{sandbox_user}}@{{gcp_instance}}" \
+    } | gcloud compute ssh "{{gcp_instance}}" \
       --zone="{{gcp_zone}}" \
       --project="{{gcp_project}}" \
       --tunnel-through-iap \
-      -- -T sudo bash -s
+      -- -T -o ForwardAgent=no -o ForwardX11=no -o IdentitiesOnly=yes -o ClearAllForwardings=yes sudo bash -s
+
+    {
+      printf 'export SANDBOX_USER=%q\n' "${SANDBOX_USER:-sandbox}"
+      printf 'export BROWSER_DENIED_DOMAINS=%q\n' "${BROWSER_DENIED_DOMAINS:-}"
+      printf 'export DNS_BLOCKED_DOMAINS=%q\n' "${DNS_BLOCKED_DOMAINS:-}"
+      cat provision/configure-network-sandbox.sh
+    } | gcloud compute ssh "{{gcp_instance}}" \
+      --zone="{{gcp_zone}}" \
+      --project="{{gcp_project}}" \
+      --tunnel-through-iap \
+      -- -T -o ForwardAgent=no -o ForwardX11=no -o IdentitiesOnly=yes -o ClearAllForwardings=yes sudo bash -s -- --dns-only
+
     just app-restart
 
-# Start Antigravity App on the VM via systemd
+# Start Antigravity App on the VM via root-owned systemd unit
 app-start:
     #!/usr/bin/env bash
     set -euo pipefail
     : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
-    gcloud compute ssh "{{sandbox_user}}@{{gcp_instance}}" \
+    gcloud compute ssh "{{gcp_instance}}" \
       --zone="{{gcp_zone}}" \
       --project="{{gcp_project}}" \
       --tunnel-through-iap \
-      --command='XDG_RUNTIME_DIR="/run/user/$(id -u)" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" systemctl --user start antigravity-app.service'
+      -- -o ForwardAgent=no -o ForwardX11=no -o IdentitiesOnly=yes -o ClearAllForwardings=yes \
+      "sudo systemctl start antigravity-app.service"
 
-# Stop Antigravity App cleanly on the VM via systemd
+# Stop Antigravity App cleanly on the VM via root-owned systemd unit
 app-stop:
     #!/usr/bin/env bash
     set -euo pipefail
     : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
-    gcloud compute ssh "{{sandbox_user}}@{{gcp_instance}}" \
+    gcloud compute ssh "{{gcp_instance}}" \
       --zone="{{gcp_zone}}" \
       --project="{{gcp_project}}" \
       --tunnel-through-iap \
-      --command='XDG_RUNTIME_DIR="/run/user/$(id -u)" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" systemctl --user stop antigravity-app.service'
+      -- -o ForwardAgent=no -o ForwardX11=no -o IdentitiesOnly=yes -o ClearAllForwardings=yes \
+      "sudo systemctl stop antigravity-app.service"
 
-# Restart Antigravity App on the VM via systemd
+# Restart Antigravity App on the VM via root-owned systemd unit
 app-restart:
     #!/usr/bin/env bash
     set -euo pipefail
     : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
-    gcloud compute ssh "{{sandbox_user}}@{{gcp_instance}}" \
+    gcloud compute ssh "{{gcp_instance}}" \
       --zone="{{gcp_zone}}" \
       --project="{{gcp_project}}" \
       --tunnel-through-iap \
-      --command='XDG_RUNTIME_DIR="/run/user/$(id -u)" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" systemctl --user restart antigravity-app.service'
+      -- -o ForwardAgent=no -o ForwardX11=no -o IdentitiesOnly=yes -o ClearAllForwardings=yes \
+      "sudo systemctl restart antigravity-app.service"
 
 # Show Antigravity App systemd service status on the VM
 app-status:
     #!/usr/bin/env bash
     set -euo pipefail
     : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
-    gcloud compute ssh "{{sandbox_user}}@{{gcp_instance}}" \
+    gcloud compute ssh "{{gcp_instance}}" \
       --zone="{{gcp_zone}}" \
       --project="{{gcp_project}}" \
       --tunnel-through-iap \
-      --command='XDG_RUNTIME_DIR="/run/user/$(id -u)" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" systemctl --user status antigravity-app.service --no-pager'
+      -- -o ForwardAgent=no -o ForwardX11=no -o IdentitiesOnly=yes -o ClearAllForwardings=yes \
+      "sudo systemctl status antigravity-app.service --no-pager"
 
-# Encrypted off-cloud backup of /data via restic (over GCP IAP SSH)
-backup:
-    ./scripts/backup-state.sh
+# Start optional standalone Google Chrome on the VM (for agy /browser mode)
+chrome-start:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    gcloud compute ssh "{{gcp_instance}}" \
+      --zone="{{gcp_zone}}" \
+      --project="{{gcp_project}}" \
+      --tunnel-through-iap \
+      -- -o ForwardAgent=no -o ForwardX11=no -o IdentitiesOnly=yes -o ClearAllForwardings=yes \
+      "sudo systemctl start browser-chrome.service"
 
-# Restore encrypted /data snapshot onto a freshly provisioned GCP sandbox
+# Stop standalone Google Chrome on the VM
+chrome-stop:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    gcloud compute ssh "{{gcp_instance}}" \
+      --zone="{{gcp_zone}}" \
+      --project="{{gcp_project}}" \
+      --tunnel-through-iap \
+      -- -o ForwardAgent=no -o ForwardX11=no -o IdentitiesOnly=yes -o ClearAllForwardings=yes \
+      "sudo systemctl stop browser-chrome.service"
+
+# Create a regional GCP Persistent Disk snapshot of /data (zero backup credentials on VM)
+backup label="manual":
+    ./scripts/backup-state.sh "{{label}}"
+
+# List GCP Persistent Disk snapshots for /data
+snapshots:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    gcloud compute snapshots list \
+      --project="{{gcp_project}}" \
+      --filter="labels.disk={{gcp_instance}}-data" \
+      --sort-by="~creationTimestamp" \
+      --format="table(name,status,storageBytes.size(),creationTimestamp)"
+
+# Restore a GCP Persistent Disk snapshot onto /data (takes a pre-restore safety snapshot first)
 restore snapshot="latest":
     ./scripts/restore-state.sh "{{snapshot}}"
 

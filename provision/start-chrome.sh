@@ -3,6 +3,7 @@
 set -euo pipefail
 
 export DISPLAY="${DISPLAY:-:1}"
+export XAUTHORITY="${XAUTHORITY:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/Xauthority}"
 DATA_DIR="${DATA_DIR:-/data}"
 CHROME_PASSWORD_STORE="${CHROME_PASSWORD_STORE:-}"
 
@@ -13,6 +14,17 @@ for _ in $(seq 1 30); do
   fi
   sleep 1
 done
+
+if ! xdpyinfo -display "${DISPLAY}" >/dev/null 2>&1; then
+  echo "Error: X11 display ${DISPLAY} did not become ready." >&2
+  exit 1
+fi
+
+# Clear stale Chromium singleton locks left behind by unclean stops or PD snapshot restores
+rm -f \
+  "${DATA_DIR}/chrome-profile/SingletonLock" \
+  "${DATA_DIR}/chrome-profile/SingletonSocket" \
+  "${DATA_DIR}/chrome-profile/SingletonCookie"
 
 CHROME_FLAGS=(
   "--user-data-dir=${DATA_DIR}/chrome-profile"

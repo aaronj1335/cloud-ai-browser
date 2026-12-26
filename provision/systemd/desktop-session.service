@@ -1,14 +1,42 @@
 [Unit]
-Description=Virtual X11 Desktop (Xvfb + Openbox + x11vnc + noVNC)
-After=network-online.target
+Description=Virtual X11 Desktop (Xvfb + Openbox, Xauthority-authenticated, no 24/7 VNC)
+After=network-online.target nftables.service dnsmasq.service user@@SANDBOX_UID@.service
+Wants=network-online.target
+Requires=user@@SANDBOX_UID@.service
 
 [Service]
 Type=simple
+User=@SANDBOX_USER@
+Group=@SANDBOX_USER@
+WorkingDirectory=@SANDBOX_HOME@
+Environment=HOME=@SANDBOX_HOME@
 Environment=DISPLAY=:1
+Environment=XDG_RUNTIME_DIR=/run/user/@SANDBOX_UID@
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/@SANDBOX_UID@/bus
+Environment=XAUTHORITY=/run/user/@SANDBOX_UID@/Xauthority
 EnvironmentFile=-/etc/cloud-ai-browser.env
 ExecStart=/opt/cloud-ai-browser/provision/start-desktop.sh
 Restart=on-failure
 RestartSec=3
 
+# Root-enforced OS sandboxing (note: PrivateTmp omitted so X11 socket in /tmp/.X11-unix is shared)
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectProc=invisible
+PrivateDevices=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+UMask=0077
+ReadWritePaths=@SANDBOX_HOME@ /data /run/user/@SANDBOX_UID@ /tmp /var/tmp /dev/shm
+MemoryMax=512M
+TasksMax=256
+
 [Install]
-WantedBy=default.target
+WantedBy=multi-user.target
