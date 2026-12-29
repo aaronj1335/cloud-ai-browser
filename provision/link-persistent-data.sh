@@ -15,7 +15,7 @@ fi
 
 # Ensure top-level /data exists (root-owned, traversable) and subdirectories are 0700 SANDBOX_USER
 install -d -m 0755 -o root -g root "${DATA_DIR}"
-for sub in gemini chrome-profile antigravity-config antigravity-local-share downloads workspace; do
+for sub in gemini chrome-profile antigravity-config antigravity-local-share downloads workspace pki-nssdb; do
   target="${DATA_DIR}/${sub}"
   if [[ -L "${target}" ]]; then
     echo "Refusing to operate on symlinked data directory: ${target}" >&2
@@ -29,8 +29,8 @@ sudo -u "${SANDBOX_USER}" -H bash -euo pipefail -s -- "${DATA_DIR}" "${SANDBOX_H
 DATA_DIR="$1"
 SANDBOX_HOME="$2"
 
-mkdir -p "${SANDBOX_HOME}/.config" "${SANDBOX_HOME}/.local/share"
-chmod 0700 "${SANDBOX_HOME}" "${SANDBOX_HOME}/.config" "${SANDBOX_HOME}/.local" "${SANDBOX_HOME}/.local/share"
+mkdir -p "${SANDBOX_HOME}/.config" "${SANDBOX_HOME}/.local/share" "${SANDBOX_HOME}/.pki"
+chmod 0700 "${SANDBOX_HOME}" "${SANDBOX_HOME}/.config" "${SANDBOX_HOME}/.local" "${SANDBOX_HOME}/.local/share" "${SANDBOX_HOME}/.pki"
 
 link_dir() {
   local target="$1"
@@ -55,4 +55,5 @@ link_dir "${DATA_DIR}/antigravity-config" "${SANDBOX_HOME}/.config/Antigravity"
 link_dir "${DATA_DIR}/antigravity-local-share" "${SANDBOX_HOME}/.local/share/Antigravity"
 link_dir "${DATA_DIR}/downloads" "${SANDBOX_HOME}/Downloads"
 link_dir "${DATA_DIR}/workspace" "${SANDBOX_HOME}/workspace"
+link_dir "${DATA_DIR}/pki-nssdb" "${SANDBOX_HOME}/.pki/nssdb"
 EOF

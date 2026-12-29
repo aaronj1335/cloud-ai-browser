@@ -43,6 +43,9 @@ up:
     export TF_VAR_browser_download_allowed_domains="${BROWSER_DOWNLOAD_ALLOWED_DOMAINS:-}"
     export TF_VAR_browser_deny_downloads="${BROWSER_DENY_DOWNLOADS:-true}"
     export TF_VAR_browser_strict_allowlist="${BROWSER_STRICT_ALLOWLIST:-false}"
+    export TF_VAR_enable_token_vault="${ENABLE_TOKEN_VAULT:-true}"
+    export TF_VAR_token_vault_port="${TOKEN_VAULT_PORT:-8888}"
+    export TF_VAR_token_vault_extra_allowed_hosts="${TOKEN_VAULT_EXTRA_ALLOWED_HOSTS:-}"
     "${TF_BIN}" -chdir=terraform init
     "${TF_BIN}" -chdir=terraform apply
 
@@ -195,6 +198,8 @@ sync-allowlist:
       printf 'export BROWSER_DOWNLOAD_ALLOWED_DOMAINS=%q\n' "${BROWSER_DOWNLOAD_ALLOWED_DOMAINS:-}"
       printf 'export BROWSER_DENY_DOWNLOADS=%q\n' "${BROWSER_DENY_DOWNLOADS:-true}"
       printf 'export BROWSER_STRICT_ALLOWLIST=%q\n' "${BROWSER_STRICT_ALLOWLIST:-false}"
+      printf 'export ENABLE_TOKEN_VAULT=%q\n' "${ENABLE_TOKEN_VAULT:-true}"
+      printf 'export TOKEN_VAULT_PORT=%q\n' "${TOKEN_VAULT_PORT:-8888}"
       cat provision/configure-browser-allowlist.sh
     } | gcloud compute ssh "{{gcp_instance}}" \
       --zone="{{gcp_zone}}" \
@@ -214,6 +219,42 @@ sync-allowlist:
       -- -T -o ForwardAgent=no -o ForwardX11=no -o IdentitiesOnly=yes -o ClearAllForwardings=yes sudo bash -s -- --dns-only
 
     just app-restart
+
+# Show Token-Vault Forward Proxy systemd status and non-sensitive vaulted token counts
+vault-status:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    gcloud compute ssh "{{gcp_instance}}" \
+      --zone="{{gcp_zone}}" \
+      --project="{{gcp_project}}" \
+      --tunnel-through-iap \
+      -- -o ForwardAgent=no -o ForwardX11=no -o IdentitiesOnly=yes -o ClearAllForwardings=yes \
+      "sudo systemctl status agy-token-vault.service --no-pager; echo '---'; sudo -u agy-vault /usr/local/bin/agy-token-vault --vault-dir /data/token-vault --status"
+
+# Tail root-only Token-Vault Forward Proxy audit logs (never logs secret token values)
+vault-logs lines="100":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    gcloud compute ssh "{{gcp_instance}}" \
+      --zone="{{gcp_zone}}" \
+      --project="{{gcp_project}}" \
+      --tunnel-through-iap \
+      -- -o ForwardAgent=no -o ForwardX11=no -o IdentitiesOnly=yes -o ClearAllForwardings=yes \
+      "sudo journalctl -u agy-token-vault -n {{lines}} -f --no-pager"
+
+# Restart the Token-Vault Forward Proxy via root-owned systemd unit
+vault-restart:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in .env}"
+    gcloud compute ssh "{{gcp_instance}}" \
+      --zone="{{gcp_zone}}" \
+      --project="{{gcp_project}}" \
+      --tunnel-through-iap \
+      -- -o ForwardAgent=no -o ForwardX11=no -o IdentitiesOnly=yes -o ClearAllForwardings=yes \
+      "sudo systemctl restart agy-token-vault-init.service agy-token-vault.service"
 
 # Start Antigravity App on the VM via root-owned systemd unit
 app-start:
@@ -306,8 +347,13 @@ snapshots:
 restore snapshot="latest":
     ./scripts/restore-state.sh "{{snapshot}}"
 
-# Validate shell scripts and OpenTofu syntax locally
+# Run the offline Go test suite (with race detector) for the Token-Vault Forward Proxy
+test:
+    cd proxy && GOPROXY=off go test -race -v ./...
+
+# Validate shell scripts, Go proxy code, and OpenTofu syntax locally
 lint:
     bash -n provision/*.sh scripts/*.sh
     if command -v shellcheck >/dev/null 2>&1; then shellcheck provision/*.sh scripts/*.sh; fi
+    if command -v go >/dev/null 2>&1; then (cd proxy && GOPROXY=off go vet ./... && GOPROXY=off go test -race ./...); fi
     if command -v tofu >/dev/null 2>&1; then tofu -chdir=terraform fmt -check; fi

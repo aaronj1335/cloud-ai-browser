@@ -1,6 +1,7 @@
 [Unit]
 Description=Google Antigravity App on Virtual Display
-After=desktop-session.service network-online.target nftables.service dnsmasq.service
+After=desktop-session.service network-online.target nftables.service dnsmasq.service agy-token-vault.service
+Wants=agy-token-vault.service
 Requires=desktop-session.service
 PartOf=desktop-session.service
 
@@ -29,6 +30,7 @@ ProtectKernelLogs=yes
 ProtectProc=invisible
 UMask=0077
 ReadWritePaths=@SANDBOX_HOME@ /data /run/user/@SANDBOX_UID@ /tmp /var/tmp /dev/shm
+InaccessiblePaths=-/data/token-vault
 MemoryMax=80%
 TasksMax=4096
 

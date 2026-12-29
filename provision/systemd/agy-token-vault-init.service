@@ -1,0 +1,13 @@
+[Unit]
+Description=Initialize and Sync Antigravity Token-Vault Public CA Certificate
+After=local-fs.target
+Before=agy-token-vault.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/cloud-ai-browser.env
+ExecStart=/opt/cloud-ai-browser/provision/sync-token-vault-ca.sh
+
+[Install]
+WantedBy=multi-user.target

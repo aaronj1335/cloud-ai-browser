@@ -222,6 +222,10 @@ resource "google_compute_instance" "sandbox" {
       browser_download_allowed_domains = var.browser_download_allowed_domains
       browser_deny_downloads           = var.browser_deny_downloads
       browser_strict_allowlist         = var.browser_strict_allowlist
+      enable_token_vault               = var.enable_token_vault
+      token_vault_port                 = var.token_vault_port
+      token_vault_extra_allowed_hosts  = var.token_vault_extra_allowed_hosts
+      extra_egress_tcp_ports           = join(",", var.extra_egress_tcp_ports)
       data_device                      = "/dev/disk/by-id/google-sandbox-data"
     })
   }

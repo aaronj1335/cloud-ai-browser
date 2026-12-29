@@ -25,6 +25,10 @@ write_files:
       BROWSER_DOWNLOAD_ALLOWED_DOMAINS='${browser_download_allowed_domains}'
       BROWSER_DENY_DOWNLOADS='${browser_deny_downloads}'
       BROWSER_STRICT_ALLOWLIST='${browser_strict_allowlist}'
+      ENABLE_TOKEN_VAULT='${enable_token_vault}'
+      TOKEN_VAULT_PORT='${token_vault_port}'
+      TOKEN_VAULT_EXTRA_ALLOWED_HOSTS='${token_vault_extra_allowed_hosts}'
+      EXTRA_EGRESS_TCP_PORTS='${extra_egress_tcp_ports}'
       DATA_DIR='/data'
       DISPLAY=':1'
 
@@ -63,7 +67,7 @@ runcmd:
     chmod -R go-w /opt/cloud-ai-browser
     chmod 0755 /opt/cloud-ai-browser/provision/*.sh
 
-  # 3. Install runtime, harden host, link persistent data, apply policies & network sandbox
+  # 3. Install runtime, harden host, link persistent data, build token vault, apply policies & network sandbox
   - |
     set -euo pipefail
     set -a
@@ -82,6 +86,7 @@ runcmd:
       echo "/data/downloads /data/downloads none bind,noexec,nodev,nosuid,nofail 0 0" >> /etc/fstab
     fi
 
+    /opt/cloud-ai-browser/provision/configure-token-vault.sh
     /opt/cloud-ai-browser/provision/configure-browser-allowlist.sh
     /opt/cloud-ai-browser/provision/configure-network-sandbox.sh
     /opt/cloud-ai-browser/provision/install-systemd-services.sh

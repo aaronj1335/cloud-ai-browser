@@ -1,0 +1,44 @@
+[Unit]
+Description=Antigravity OAuth Token-Vault Forward Proxy (isolated agy-vault UID)
+After=network-online.target nftables.service dnsmasq.service agy-token-vault-init.service
+Wants=network-online.target
+Requires=agy-token-vault-init.service dnsmasq.service
+Before=antigravity-app.service browser-chrome.service
+
+[Service]
+Type=simple
+User=@TOKEN_VAULT_USER@
+Group=@TOKEN_VAULT_USER@
+EnvironmentFile=-/etc/cloud-ai-browser.env
+ExecStart=/opt/cloud-ai-browser/provision/start-token-vault.sh
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=15
+
+# Strict kernel/filesystem sandboxing around the token vault process
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectProc=invisible
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+UMask=0077
+ReadWritePaths=/data/token-vault
+MemoryMax=256M
+TasksMax=512
+
+[Install]
+WantedBy=multi-user.target
