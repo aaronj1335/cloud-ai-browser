@@ -282,3 +282,31 @@ variable "browser_strict_allowlist" {
   type        = bool
   default     = false
 }
+
+variable "enable_token_vault" {
+  description = "Isolate real Google OAuth tokens in a separate agy-vault UID forward proxy (prevents token exfiltration and neutralizes cloud-platform GCP scope)"
+  type        = bool
+  default     = true
+}
+
+variable "token_vault_port" {
+  description = "Local loopback TCP port for the Token-Vault Forward Proxy (127.0.0.1:<port>)"
+  type        = number
+  default     = 8888
+
+  validation {
+    condition     = var.token_vault_port >= 1024 && var.token_vault_port <= 65535 && !contains([5901, 6080], var.token_vault_port)
+    error_message = "token_vault_port must be between 1024 and 65535 and must not conflict with VNC ports (5901, 6080)."
+  }
+}
+
+variable "token_vault_extra_allowed_hosts" {
+  description = "Optional comma-separated extra hostnames or host/path rules allowed to receive vaulted OAuth tokens (e.g. businessaicode.googleapis.com)"
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9.,*/_ -]*$", var.token_vault_extra_allowed_hosts))
+    error_message = "token_vault_extra_allowed_hosts contains disallowed characters."
+  }
+}

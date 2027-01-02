@@ -35,6 +35,7 @@ LockPersonality=yes
 CapabilityBoundingSet=
 UMask=0077
 ReadWritePaths=@SANDBOX_HOME@ /data /run/user/@SANDBOX_UID@ /tmp /var/tmp /dev/shm
+InaccessiblePaths=-/data/token-vault
 MemoryMax=512M
 TasksMax=256
 

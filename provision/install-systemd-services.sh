@@ -4,6 +4,8 @@
 set -euo pipefail
 
 SANDBOX_USER="${SANDBOX_USER:-sandbox}"
+TOKEN_VAULT_USER="${TOKEN_VAULT_USER:-agy-vault}"
+ENABLE_TOKEN_VAULT="${ENABLE_TOKEN_VAULT:-true}"
 ENABLE_CHROME_SERVICE="${ENABLE_CHROME_SERVICE:-false}"
 
 log() {
@@ -52,23 +54,34 @@ render_unit() {
     -e "s|@SANDBOX_USER@|${SANDBOX_USER}|g" \
     -e "s|@SANDBOX_HOME@|${SANDBOX_HOME}|g" \
     -e "s|@SANDBOX_UID@|${SANDBOX_UID}|g" \
+    -e "s|@TOKEN_VAULT_USER@|${TOKEN_VAULT_USER}|g" \
     "${src}" > "${tmp}"
   install -m 0644 -o root -g root "${tmp}" "${dst}"
   rm -f "${tmp}"
 }
 
+render_unit "agy-token-vault-init.service"
+render_unit "agy-token-vault.service"
 render_unit "desktop-session.service"
 render_unit "browser-chrome.service"
 render_unit "antigravity-app.service"
 
 systemctl daemon-reload
+
+if [[ "${ENABLE_TOKEN_VAULT,,}" == "true" ]]; then
+  systemctl enable --now agy-token-vault-init.service
+  systemctl enable --now agy-token-vault.service
+else
+  systemctl disable --now agy-token-vault.service agy-token-vault-init.service 2>/dev/null || true
+fi
+
 systemctl enable --now desktop-session.service
 systemctl enable --now antigravity-app.service
 
 if [[ "${ENABLE_CHROME_SERVICE,,}" == "true" ]]; then
   systemctl enable --now browser-chrome.service
-  log "Enabled desktop-session, antigravity-app, and browser-chrome system services."
+  log "Enabled token-vault (${ENABLE_TOKEN_VAULT}), desktop-session, antigravity-app, and browser-chrome system services."
 else
   systemctl disable --now browser-chrome.service 2>/dev/null || true
-  log "Enabled desktop-session and antigravity-app system services (browser-chrome left disabled by default)."
+  log "Enabled token-vault (${ENABLE_TOKEN_VAULT}), desktop-session, and antigravity-app system services (browser-chrome left disabled by default)."
 fi

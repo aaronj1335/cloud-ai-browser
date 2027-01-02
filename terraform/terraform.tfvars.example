@@ -10,6 +10,10 @@ machine_type   = "e2-standard-2"
 antigravity_permission_preset = "turbo"
 browser_js_execution_policy   = "not_enforced"
 
+# Isolate real Google OAuth tokens in a separate agy-vault UID forward proxy
+enable_token_vault = true
+# token_vault_extra_allowed_hosts = "businessaicode.googleapis.com"
+
 # Optional: pin a specific commit SHA for reproducible/verified cloud-init bootstrap
 # repo_ref = "0123456789abcdef0123456789abcdef01234567"
 

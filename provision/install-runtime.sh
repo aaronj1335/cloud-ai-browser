@@ -5,6 +5,7 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
 SANDBOX_USER="${SANDBOX_USER:-sandbox}"
+TOKEN_VAULT_USER="${TOKEN_VAULT_USER:-agy-vault}"
 INSTALL_ANTIGRAVITY_APP="${INSTALL_ANTIGRAVITY_APP:-true}"
 INSTALL_ANTIGRAVITY_CLI="${INSTALL_ANTIGRAVITY_CLI:-true}"
 INSTALL_CHROME="${INSTALL_CHROME:-true}"
@@ -35,8 +36,10 @@ apt-get install -y --no-install-recommends \
   fonts-noto-color-emoji \
   git \
   gnupg \
+  golang-go \
   iproute2 \
   jq \
+  libnss3-tools \
   nftables \
   openbox \
   procps \
@@ -64,16 +67,25 @@ done
 rm -f "/etc/sudoers.d/${SANDBOX_USER}"
 passwd -l "${SANDBOX_USER}" >/dev/null 2>&1 || true
 
+# Create a separate unprivileged system user for the OAuth Token-Vault Forward Proxy.
+# Keeping real Google OAuth tokens in this separate UID prevents SANDBOX_USER from
+# reading or exfiltrating credentials even under autonomous Turbo mode.
+if ! id -u "${TOKEN_VAULT_USER}" >/dev/null 2>&1; then
+  log "Creating dedicated system user '${TOKEN_VAULT_USER}' for Token-Vault Proxy..."
+  useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "${TOKEN_VAULT_USER}"
+fi
+passwd -l "${TOKEN_VAULT_USER}" >/dev/null 2>&1 || true
+
 SANDBOX_HOME="$(getent passwd "${SANDBOX_USER}" | cut -d: -f6)"
 chmod 0700 "${SANDBOX_HOME}"
 
-# Harden sshd: block SANDBOX_USER SSH logins, disable agent/X11 forwarding, allow local -L only
+# Harden sshd: block SANDBOX_USER and TOKEN_VAULT_USER SSH logins, disable agent/X11 forwarding, allow local -L only
 log "Configuring sshd hardening drop-in..."
 install -d -m 0755 -o root -g root /etc/ssh/sshd_config.d
 cat > /etc/ssh/sshd_config.d/99-cloud-ai-browser.conf <<EOF
-# Managed by cloud-ai-browser: separate OS Login admin SSH from unprivileged runtime user.
+# Managed by cloud-ai-browser: separate OS Login admin SSH from unprivileged runtime users.
 PermitRootLogin no
-DenyUsers ${SANDBOX_USER}
+DenyUsers ${SANDBOX_USER} ${TOKEN_VAULT_USER}
 AllowAgentForwarding no
 X11Forwarding no
 AllowTcpForwarding local

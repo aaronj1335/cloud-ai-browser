@@ -33,8 +33,8 @@ BROWSER_STRICT_ALLOWLIST="false"
 
 During provisioning and `just sync-allowlist`:
 
-1. **`/etc/antigravity/admin_settings.json`** *(root-owned, always written)* — enforces `agentControls`, `browserControls`, `pluginControls`, `featureControls`, and (when `BROWSER_STRICT_ALLOWLIST="true"`) hard-enforces `actuationAllowedUrls`.
-2. **`/etc/opt/chrome/policies/managed/cloud-ai-browser.json`** *(root-owned, always written)* — disables Chrome DoH (`DnsOverHttpsMode: "off"` so Chrome routes through local `dnsmasq`), blocks `169.254.169.254`, `metadata.google.internal`, `file://*`, VNC loopback ports, `BROWSER_DENIED_DOMAINS`, extensions, password manager, autofill, and Chrome Sync.
+1. **`/etc/antigravity/admin_settings.json`** *(root-owned, always written)* — enforces `agentControls`, `browserControls`, `pluginControls`, `featureControls`, `proxy.address` + `caCertPath` (when `ENABLE_TOKEN_VAULT="true"`, routing OAuth/API calls through the isolated `agy-vault` forward proxy), and (when `BROWSER_STRICT_ALLOWLIST="true"`) hard-enforces `actuationAllowedUrls`.
+2. **`/etc/opt/chrome/policies/managed/cloud-ai-browser.json`** *(root-owned, always written)* — disables Chrome DoH (`DnsOverHttpsMode: "off"` so Chrome routes through local `dnsmasq`), pins `ProxyMode: "fixed_servers"` and `QuicAllowed: false` when `ENABLE_TOKEN_VAULT="true"`, and blocks `169.254.169.254`, `metadata.google.internal`, `file://*`, VNC loopback ports, `BROWSER_DENIED_DOMAINS`, extensions, password manager, autofill, and Chrome Sync.
 3. **`/etc/dnsmasq.d/cloud-ai-browser-blocklist.conf`** *(root-owned)* — returns NXDOMAIN for every domain in `DNS_BLOCKED_DOMAINS` and `BROWSER_DENIED_DOMAINS` across *all* processes on the VM (browser, Antigravity, `curl`, Node, Python).
 4. **`~/.gemini/config/config.json` & `~/.gemini/antigravity-cli/settings.json`** *(mode `0600`, written as `sandbox`)* — sets `execute_url(...)`, `read_url(...)`, `download_url(...)`, and baseline denies for metadata endpoints, VNC ports, and `command(sudo)`.
 

@@ -8,7 +8,7 @@ Running an AI-driven browser autonomously on your personal laptop mixes agent se
 
 - **Day-to-day control from any device (laptop or phone):** Use **Antigravity Web** (`antigravity.google.com`) or **Antigravity Mobile** (Android / iOS) via **Remote Control**—including live browser streaming and takeover—over Antigravity's outbound encrypted connection.
 - **Zero client VPN or network modifications:** Initial setup and occasional maintenance use **GCP Identity-Aware Proxy (IAP)** and **GCP OS Login** through `gcloud compute ssh --tunnel-through-iap`, which runs inside a single terminal process and disappears when closed.
-- **Defense-in-depth outside the agent:** Dedicated isolated VPC, egress port/private-IP firewall, root-owned `nftables` blocking GCP metadata (`169.254.0.0/16`), local root-owned `dnsmasq` with DNS-rebinding protection and query audit logs, unprivileged `sandbox` runtime user with zero `sudo`, on-demand authenticated native VNC, and native GCP Persistent Disk snapshots (zero backup credentials on the VM).
+- **Defense-in-depth outside the agent:** Dedicated isolated VPC, egress port/private-IP firewall, root-owned `nftables` blocking GCP metadata (`169.254.0.0/16`) and forcing `sandbox` web egress through an isolated **OAuth Token-Vault Forward Proxy** (`agy-vault` UID), local root-owned `dnsmasq` with DNS-rebinding protection and query audit logs, unprivileged `sandbox` runtime user with zero `sudo`, on-demand authenticated native VNC, and native GCP Persistent Disk snapshots (zero backup credentials on the VM).
 - **Low idle cost:** Pause the VM with `just stop` when you're not using it (your persistent `/data` disk and regional snapshots stay intact for ~$4–5/month).
 
 ---
@@ -28,14 +28,15 @@ Because **Turbo mode** disables Antigravity's in-app Terminal Sandbox and auto-a
 
 1. **Do not rely on in-app approval prompts or `sandbox`-writable files (`~/.gemini/...`) as a hard security boundary.**
 2. **Enforce real boundaries outside the `sandbox` UID (at the OS, kernel, VPC, and laptop layers):**
-   - `sandbox` has **zero `sudo` privileges**, locked password, and `DenyUsers sandbox` in `sshd`; all admin work runs via GCP OS Login IAM identities.
-   - Root-owned systemd units (`ProtectSystem=strict`, `ProtectProc=invisible`, `UMask=0077`, memory/task caps), root-owned `/etc/antigravity/admin_settings.json` (marketplace plugins disabled, `remoteAgentsEnabled: false`), and root-owned Chrome Enterprise policies (`DnsOverHttpsMode: "off"`, no extensions/sync/password manager, metadata/`file://` blocked) cannot be modified by `sandbox`.
-   - Dedicated isolated VPC + GCP egress firewall + root-owned `nftables` + local `dnsmasq` (`stop-dns-rebind`, NXDOMAIN blocklist, tamper-proof journald query audit log) block VPC lateral movement, GCP Metadata (`169.254.0.0/16` / `fd20:ce::254`), raw external DNS, SMTP, outbound SSH, and DNS rebinding while keeping open HTTPS/HTTP/QUIC browsing and Antigravity Remote Control WebRTC working.
+   - `sandbox` has **zero `sudo` privileges**, locked password, and `DenyUsers sandbox agy-vault` in `sshd`; all admin work runs via GCP OS Login IAM identities.
+   - **Isolated OAuth Token-Vault Forward Proxy (`agy-vault` UID, `ENABLE_TOKEN_VAULT="true"` by default):** Runs as a separate, strictly sandboxed Linux user (`agy-vault`) holding `/data/token-vault` (`0700 agy-vault:agy-vault`, also hidden from `sandbox` systemd units via `InaccessiblePaths`). `nftables` enforces fail-closed egress so `sandbox` cannot bypass `127.0.0.1:8888` to talk directly to Google OAuth or the internet. The proxy selectively intercepts only `oauth2.googleapis.com` and allowlisted Antigravity endpoints (passing all general web-browsing TLS traffic through untouched via raw TCP `CONNECT`), stores your real Google `access_token` and `refresh_token` in `/data/token-vault/tokens.json`, hands `sandbox` worthless opaque placeholders (`ya29.agyvault_*` / `1//agyvault_*`), and injects the real token **only** on allowlisted Antigravity API hosts/paths (never `compute.googleapis.com`, `storage.googleapis.com`, `secretmanager.googleapis.com`, `www.googleapis.com/storage/*`, or arbitrary websites). This prevents off-box token exfiltration **and** neutralizes the `cloud-platform` OAuth scope blast radius even under full Turbo mode.
+   - Root-owned systemd units (`ProtectSystem=strict`, `ProtectProc=invisible`, `InaccessiblePaths=-/data/token-vault`, `UMask=0077`, memory/task caps), root-owned `/etc/antigravity/admin_settings.json` (pinning `proxy.address` + `caCertPath`, marketplace plugins disabled, `remoteAgentsEnabled: false`), and root-owned Chrome Enterprise policies (`DnsOverHttpsMode: "off"`, `ProxyMode: "fixed_servers"`, `QuicAllowed: false`, no extensions/sync/password manager, metadata/`file://` blocked) cannot be modified by `sandbox`.
+   - Dedicated isolated VPC + GCP egress firewall + root-owned `nftables` + local `dnsmasq` (`stop-dns-rebind`, NXDOMAIN blocklist, tamper-proof journald query audit log) block VPC lateral movement, GCP Metadata (`169.254.0.0/16` / `fd20:ce::254`), raw external DNS, SMTP, outbound SSH, and DNS rebinding while keeping open HTTPS/HTTP browsing and Antigravity Remote Control WebRTC working.
    - Zero GCP service account is attached to the VM (no GCP IAM tokens exist to steal).
    - No 24/7 VNC/noVNC listener; `just open` launches an ephemeral, password-authenticated, single-client native VNC session blocked from `sandbox` by `nftables`, keeping your laptop's personal browser completely out of the trust boundary.
    - Backups use regional **GCP Persistent Disk snapshots** orchestrated from your laptop—zero backup credentials ever touch the VM.
 3. **Residual risk & credential hygiene (the "Lethal Trifecta"):**
-   - Any AI agent with *(a) authenticated browser sessions*, *(b) untrusted open-internet content*, and *(c) autonomous JS/shell + open egress* can be prompt-injected to exfiltrate cookies, tokens, or files readable by `sandbox`.
+   - Any AI agent with *(a) authenticated browser sessions*, *(b) untrusted open-internet content*, and *(c) autonomous JS/shell + open egress* can be prompt-injected to exfiltrate **browser cookies or workspace files** readable by `sandbox`—and while the VM is running, a compromised process inside `sandbox` can still use the local Token-Vault proxy as a **live inference oracle** against the allowlisted Antigravity endpoints until you run `just stop` or `just restore`. What it **cannot** do is steal a reusable Google OAuth token off the VM or invoke non-Antigravity GCP APIs.
    - **Never sign the sandbox browser into high-value accounts** (primary Gmail, Drive, GCP Console, password manager, banking, or broad-org admin accounts). Note that signing into the **Antigravity App** for Remote Control does *not* automatically sign Chrome or the built-in browser into Gmail/Drive unless you explicitly log in inside a browser tab.
    - Take a clean golden snapshot right after initial setup (`just backup golden`) so you can cleanly roll `/data` back anytime (`just restore`).
 
@@ -61,13 +62,21 @@ Your Laptop (Initial Setup / Maintenance Only)                                 �
 │  GCP Compute Engine VM (Ubuntu 24.04 · Shielded VM · OS Login · auto-updates) │
 │  ┌─────────────────────────────────────────────────────────────────────────┐  │
 │  │ Root-owned boundaries (unmodifiable by `sandbox`):                      │  │
-│  │ • nftables: blocks `sandbox` from 169.254.0.0/16, RFC1918, :22/:5901/:53│  │
+│  │ • nftables: forces `sandbox` HTTP/HTTPS -> 127.0.0.1:8888 (fail-closed) │  │
+│  │   and blocks metadata (169.254.0.0/16), RFC1918, :22/:5901/:53          │  │
 │  │ • dnsmasq (127.0.0.1:53): stop-dns-rebind, blocklist, journald audit log│  │
-│  │ • /etc/antigravity/admin_settings.json & Chrome managed policies        │  │
-│  │ • /etc/systemd/system/*.service (ProtectSystem=strict, ProtectProc)     │  │
+│  │ • /etc/antigravity/admin_settings.json (proxy+CA) & Chrome policies     │  │
+│  │ • /etc/systemd/system/*.service (ProtectSystem=strict, InaccessiblePaths│  │
 │  └─────────────────────────────────────────────────────────────────────────┘  │
 │  ┌─────────────────────────────────────────────────────────────────────────┐  │
-│  │ Unprivileged `sandbox` user (NO sudo, NO SSH login):                    │  │
+│  │ Isolated `agy-vault` UID (0700 /data/token-vault, invisible to sandbox):│  │
+│  │ • agy-token-vault (127.0.0.1:8888): vaults real Google OAuth tokens,    │  │
+│  │   issues opaque placeholders to `sandbox`, injects real bearer tokens   │  │
+│  │   ONLY on allowlisted Antigravity endpoints; raw TCP passthrough for    │  │
+│  │   all general web browsing                                              │  │
+│  └─────────────────────────────────────────────────────────────────────────┘  │
+│  ┌─────────────────────────────────────────────────────────────────────────┐  │
+│  │ Unprivileged `sandbox` user (NO sudo, NO SSH, holds placeholders ONLY): │  │
 │  │ • Virtual Desktop (:1 via Xvfb -nolisten tcp + Xauthority + Openbox)    │  │
 │  │ • Antigravity App (built-in browser + Remote Control, Turbo + JS)       │  │
 │  │ • Optional Google Chrome (disabled by default; `just chrome-start`)     │  │
@@ -186,11 +195,14 @@ Once paired, press `Ctrl+C` to close `just open` and drive the sandbox from **An
 ```bash
 just status           # Check whether the VM is RUNNING or TERMINATED
 just stop             # Stop compute when idle (pay only for /data disk + snapshots)
-just start            # Resume the VM (auto-starts desktop and Antigravity App)
+just start            # Resume the VM (auto-starts Token-Vault proxy, desktop, and Antigravity App)
 just open             # Start an on-demand authenticated native VNC session over IAP
 just ssh              # Open an admin OS Login shell on the VM over IAP
 just logs-bootstrap   # Tail cloud-init first-boot logs over IAP
 just logs-dns         # Tail root-only dnsmasq DNS query audit logs
+just vault-status     # Show Token-Vault Forward Proxy status & non-sensitive vaulted token counts
+just vault-logs       # Tail root-only Token-Vault Proxy audit logs (never prints secret tokens)
+just vault-restart    # Restart the Token-Vault Forward Proxy and re-sync public CA trust
 just sync-allowlist   # Push Antigravity MDM, Chrome managed policy, and dnsmasq blocklist from .env
 just app-start        # Start Antigravity App via root-owned systemd unit
 just app-stop         # Stop Antigravity App cleanly via systemd
@@ -201,17 +213,22 @@ just chrome-stop      # Stop standalone Google Chrome
 just backup [label]   # Take a regional GCP Persistent Disk snapshot of /data (no VM credentials)
 just snapshots        # List GCP Persistent Disk snapshots for /data
 just restore [snap]   # Restore a GCP snapshot onto /data (takes a pre-restore safety snapshot first)
+just test             # Run the local Go unit & integration test suite for the Token-Vault Proxy
 just destroy          # Delete the VM, VPC, firewall rules, and /data disk (keeps auto snapshots)
 ```
+
+### Upgrading an Existing VM to Token-Vault
+
+If your VM was previously signed into Antigravity **before** `ENABLE_TOKEN_VAULT="true"`, `~sandbox/.gemini` may still hold an unvaulted Google OAuth refresh token from before the upgrade. After reprovisioning with `ENABLE_TOKEN_VAULT="true"`, sign out of Antigravity App (and `agy logout` if using the CLI), sign back in through `just open` so the Token-Vault proxy captures the new session and issues placeholders, verify `refresh_tokens=1` with `just vault-status`, and take a fresh `just backup golden`.
 
 ---
 
 ## Security Summary
 
-- **Privilege separation:** Admin SSH uses GCP OS Login (`enable-oslogin=TRUE`, `block-project-ssh-keys=TRUE`, `serial-port-enable=FALSE`). The `sandbox` runtime user has **no `sudo`**, locked password, `DenyUsers sandbox` in `sshd`, and cannot modify `/etc/antigravity/admin_settings.json`, Chrome managed policies, `nftables`, `dnsmasq`, `/opt/cloud-ai-browser`, or systemd units.
-- **Network containment:** Dedicated isolated VPC with deny-all ingress (except IAP TCP/22) and allowlisted egress (blocking RFC 1918/CGNAT, external DNS:53, SMTP, outbound SSH, and arbitrary ports). Root-owned `nftables` blocks `sandbox` from GCP metadata (`169.254.0.0/16`, `fd20:ce::254`), private networks, `:22`, `:5901`, and direct DNS. Local root-owned `dnsmasq` enforces `stop-dns-rebind`, sinkholes denied domains, and writes tamper-proof DNS query logs to journald. Chrome DoH is disabled via managed policy so Chrome cannot bypass `dnsmasq`.
+- **Privilege & OAuth token separation:** Admin SSH uses GCP OS Login (`enable-oslogin=TRUE`, `block-project-ssh-keys=TRUE`, `serial-port-enable=FALSE`). The `sandbox` runtime user has **no `sudo`**, locked password, `DenyUsers sandbox agy-vault` in `sshd`, and cannot access `/data/token-vault` (`0700 agy-vault:agy-vault` + systemd `InaccessiblePaths=-/data/token-vault`). Real Google OAuth tokens live exclusively inside `agy-vault`; `sandbox` only ever receives opaque placeholders (`ya29.agyvault_*` / `1//agyvault_*`), and real tokens are injected strictly onto allowlisted Antigravity endpoints (never GCP APIs like `compute`/`storage`/`secretmanager.googleapis.com` or `www.googleapis.com/storage/*`).
+- **Network containment:** Dedicated isolated VPC with deny-all ingress (except IAP TCP/22) and allowlisted egress (blocking RFC 1918/CGNAT, external DNS:53, SMTP, outbound SSH, and arbitrary ports). Root-owned `nftables` forces all `sandbox` HTTP/HTTPS egress fail-closed through `127.0.0.1:8888` (allowing direct WebRTC UDP for Remote Control) and blocks both `sandbox` and `agy-vault` from GCP metadata (`169.254.0.0/16`, `fd20:ce::254`), private networks, `:22`, `:5901`, and direct DNS. Local root-owned `dnsmasq` enforces `stop-dns-rebind`, sinkholes denied domains, and writes tamper-proof DNS query logs to journald. Chrome DoH and QUIC are disabled via managed policy.
 - **On-demand native VNC:** `x11vnc` does not run 24/7, `noVNC`/`websockify` are not installed, `Xvfb` enforces `Xauthority` (`-nolisten tcp`, no `-ac`), and `just open` uses a fresh one-time password + `-noshared` over IAP SSH.
-- **Zero backup secrets on VM:** Backups use regional GCP Persistent Disk snapshots (automated daily schedule + manual `just backup`) managed via the GCP API from your laptop.
+- **Zero backup secrets on VM:** Backups use regional GCP Persistent Disk snapshots (automated daily schedule + manual `just backup`) managed via the GCP API from your laptop. `/data/token-vault` and `/data/gemini` live on the same `/data` disk so placeholder mappings always stay synchronized across snapshots and restores.
 - **Automatic updates:** `unattended-upgrades` keeps Ubuntu security patches, Google Chrome (via Google's GPG-signed APT repo), and Antigravity App updated automatically.
 - **No secrets in Git:** `.env`, `*.tfvars`, and Terraform state files are gitignored. Never commit `.env` or state files.
 

@@ -21,6 +21,9 @@ BROWSER_DENIED_DOMAINS="${BROWSER_DENIED_DOMAINS:-}"
 BROWSER_DOWNLOAD_ALLOWED_DOMAINS="${BROWSER_DOWNLOAD_ALLOWED_DOMAINS:-}"
 BROWSER_DENY_DOWNLOADS="${BROWSER_DENY_DOWNLOADS:-true}"
 BROWSER_STRICT_ALLOWLIST="${BROWSER_STRICT_ALLOWLIST:-false}"
+ENABLE_TOKEN_VAULT="${ENABLE_TOKEN_VAULT:-true}"
+TOKEN_VAULT_PORT="${TOKEN_VAULT_PORT:-8888}"
+TOKEN_VAULT_CA_BUNDLE="${TOKEN_VAULT_CA_BUNDLE:-/etc/antigravity/token-vault-ca-bundle.pem}"
 ADMIN_SETTINGS_PATH="${ADMIN_SETTINGS_PATH:-/etc/antigravity/admin_settings.json}"
 CHROME_POLICY_PATH="${CHROME_POLICY_PATH:-/etc/opt/chrome/policies/managed/cloud-ai-browser.json}"
 SKIP_CHOWN="${SKIP_CHOWN:-false}"
@@ -347,6 +350,9 @@ else
   EXISTING_MDM="{}"
 fi
 
+ENABLE_TOKEN_VAULT_BOOL="$(to_bool "${ENABLE_TOKEN_VAULT}")"
+TOKEN_VAULT_PROXY_ADDR="http://127.0.0.1:${TOKEN_VAULT_PORT}"
+
 # shellcheck disable=SC2016
 NEW_MDM="$(printf '%s\n' "${EXISTING_MDM}" | jq \
   --arg preset "${ANTIGRAVITY_PERMISSION_PRESET}" \
@@ -354,8 +360,15 @@ NEW_MDM="$(printf '%s\n' "${EXISTING_MDM}" | jq \
   --argjson disable_plugins "${DISABLE_PLUGINS_BOOL}" \
   --argjson disable_marketplace "${DISABLE_MARKETPLACE_BOOL}" \
   --argjson enable_remote_agents "${ENABLE_REMOTE_AGENTS_BOOL}" \
+  --argjson enable_token_vault "${ENABLE_TOKEN_VAULT_BOOL}" \
+  --arg vault_proxy_addr "${TOKEN_VAULT_PROXY_ADDR}" \
+  --arg vault_ca_bundle "${TOKEN_VAULT_CA_BUNDLE}" \
   --arg use_strict "${USE_STRICT_MDM}" \
   --argjson urls "${MDM_URLS_JSON}" '
+    (if $enable_token_vault
+     then .caCertPath = $vault_ca_bundle | .proxy = { "address": $vault_proxy_addr }
+     else del(.caCertPath, .proxy)
+     end) |
     .agentControls = (.agentControls // {}) |
     .agentControls.permissionPreset = $preset |
     .browserControls = (.browserControls // {}) |
@@ -374,7 +387,7 @@ NEW_MDM="$(printf '%s\n' "${EXISTING_MDM}" | jq \
   ')"
 
 install_root_policy "${ADMIN_SETTINGS_PATH}" "${NEW_MDM}"
-log "Wrote root-owned Antigravity MDM policy to ${ADMIN_SETTINGS_PATH} (preset=${ANTIGRAVITY_PERMISSION_PRESET}, js=${BROWSER_JS_EXECUTION_POLICY}, strict_allowlist=${USE_STRICT_MDM})."
+log "Wrote root-owned Antigravity MDM policy to ${ADMIN_SETTINGS_PATH} (preset=${ANTIGRAVITY_PERMISSION_PRESET}, js=${BROWSER_JS_EXECUTION_POLICY}, strict_allowlist=${USE_STRICT_MDM}, token_vault=${ENABLE_TOKEN_VAULT_BOOL})."
 
 # Always write root-owned Chrome Enterprise Managed Policy
 if [[ "${BROWSER_DENY_DOWNLOADS,,}" == "true" ]] && [[ "${DOWNLOAD_ALLOWED_COUNT}" -eq 0 ]]; then
@@ -386,7 +399,9 @@ fi
 # shellcheck disable=SC2016
 CHROME_POLICY_JSON="$(jq -n \
   --argjson url_blocklist "${CHROME_BLOCK_JSON}" \
-  --argjson download_restrictions "${CHROME_DOWNLOAD_RESTRICTIONS}" '
+  --argjson download_restrictions "${CHROME_DOWNLOAD_RESTRICTIONS}" \
+  --argjson enable_token_vault "${ENABLE_TOKEN_VAULT_BOOL}" \
+  --arg vault_proxy_addr "${TOKEN_VAULT_PROXY_ADDR}" '
   {
     URLBlocklist: $url_blocklist,
     DnsOverHttpsMode: "off",
@@ -399,7 +414,13 @@ CHROME_POLICY_JSON="$(jq -n \
     WebRtcIPHandling: "default_public_interface_only",
     DownloadRestrictions: $download_restrictions
   }
+  + (if $enable_token_vault then {
+      ProxyMode: "fixed_servers",
+      ProxyServer: $vault_proxy_addr,
+      ProxyBypassList: "localhost,127.0.0.1,[::1]",
+      QuicAllowed: false
+    } else {} end)
 ')"
 
 install_root_policy "${CHROME_POLICY_PATH}" "${CHROME_POLICY_JSON}"
-log "Wrote root-owned Chrome Enterprise Policy to ${CHROME_POLICY_PATH} (DnsOverHttpsMode=off, DownloadRestrictions=${CHROME_DOWNLOAD_RESTRICTIONS})."
+log "Wrote root-owned Chrome Enterprise Policy to ${CHROME_POLICY_PATH} (DnsOverHttpsMode=off, DownloadRestrictions=${CHROME_DOWNLOAD_RESTRICTIONS}, token_vault=${ENABLE_TOKEN_VAULT_BOOL})."
